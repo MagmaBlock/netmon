@@ -47,7 +47,7 @@ func DefaultConfig() Config {
 		},
 		SpeedItems: []SpeedSource{
 			{
-				Name: "原神 (自动跟版)",
+				Name: "原神 (最新 apk 包体)",
 				URL:  decodeB64("aHR0cHM6Ly95cy1hcGkubWlob3lvLmNvbS9ldmVudC9kb3dubG9hZF9wb3J0ZXIvbGluay95c19jbi9vZmZpY2lhbC9hbmRyb2lkX2JhY2t1cDMyMA=="),
 			},
 			{
@@ -73,8 +73,7 @@ const (
 	stateMenu state = iota
 	stateMultiSelect
 	statePing
-	stateSpeedSelect
-	stateSpeedMode
+	stateSpeedSetup
 	stateSpeed
 	stateInfo
 	stateWebSelect
@@ -92,8 +91,7 @@ type Model struct {
 	menu       menuModel
 	multiSel   multiSelectModel
 	ping       pingModel
-	speedSel   speedSelectModel
-	speedMode  speedModeModel
+	speedSetup speedSetupModel
 	speed      speedModel
 	info       textModel
 	webSel     webSelectModel
@@ -132,8 +130,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.menu.width, m.menu.height = msg.Width, msg.Height
 		m.multiSel.width, m.multiSel.height = msg.Width, msg.Height
 		m.ping.width, m.ping.height = msg.Width, msg.Height
-		m.speedSel.width, m.speedSel.height = msg.Width, msg.Height
-		m.speedMode.width, m.speedMode.height = msg.Width, msg.Height
+		m.speedSetup.width, m.speedSetup.height = msg.Width, msg.Height
 		m.speed.width, m.speed.height = msg.Width, msg.Height
 		m.webSel.width, m.webSel.height = msg.Width, msg.Height
 		m.text.width, m.text.height = msg.Width, msg.Height
@@ -156,13 +153,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.multiSel.Init()
 
 	case openSpeedSelectMsg:
-		m.state = stateSpeedSelect
-		m.speedSel = newSpeedSelectModel(m.cfg, m.width, m.height)
-		return m, nil
-
-	case openSpeedModeMsg:
-		m.state = stateSpeedMode
-		m.speedMode = newSpeedModeModel(msg.urls, msg.start, m.width, m.height)
+		m.state = stateSpeedSetup
+		m.speedSetup = newSpeedSetupModel(m.cfg, m.width, m.height)
 		return m, nil
 
 	case openSpeedMsg:
@@ -207,13 +199,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		mm, cmd := m.ping.Update(msg)
 		m.ping = mm.(pingModel)
 		return m, cmd
-	case stateSpeedSelect:
-		mm, cmd := m.speedSel.Update(msg)
-		m.speedSel = mm.(speedSelectModel)
-		return m, cmd
-	case stateSpeedMode:
-		mm, cmd := m.speedMode.Update(msg)
-		m.speedMode = mm.(speedModeModel)
+	case stateSpeedSetup:
+		mm, cmd := m.speedSetup.Update(msg)
+		m.speedSetup = mm.(speedSetupModel)
 		return m, cmd
 	case stateSpeed:
 		mm, cmd := m.speed.Update(msg)
@@ -233,25 +221,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // View 顶层渲染
 func (m Model) View() string {
+	var body string
 	switch m.state {
 	case stateMenu:
-		return m.menu.View()
+		body = m.menu.View()
 	case stateMultiSelect:
-		return m.multiSel.View()
+		body = m.multiSel.View()
 	case statePing:
-		return m.ping.View()
-	case stateSpeedSelect:
-		return m.speedSel.View()
-	case stateSpeedMode:
-		return m.speedMode.View()
+		body = m.ping.View()
+	case stateSpeedSetup:
+		body = m.speedSetup.View()
 	case stateSpeed:
-		return m.speed.View()
+		body = m.speed.View()
 	case stateText:
-		return m.text.View()
+		body = m.text.View()
 	case stateWebSelect:
-		return m.webSel.View()
+		body = m.webSel.View()
 	}
-	return ""
+	return fitScreen(body, m.width, m.height)
 }
 
 // ===== 子模型间切换的消息 =====
@@ -265,11 +252,6 @@ type openMultiSelectMsg struct {
 }
 
 type openSpeedSelectMsg struct{}
-
-type openSpeedModeMsg struct {
-	urls  []SpeedSource
-	start SpeedSource
-}
 
 type openSpeedMsg struct {
 	urls    []SpeedSource
