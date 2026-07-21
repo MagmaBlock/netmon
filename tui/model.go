@@ -47,17 +47,21 @@ func DefaultConfig() Config {
 		},
 		SpeedItems: []SpeedSource{
 			{
-				Name: "原神 5.5.0",
-				URL:  "https://autopatchcn.yuanshen.com/client_app/download/pc_zip/20250314105313_OcRjEyGXX8Txtqm4/YuanShen_5.5.0.zip.001",
+				Name: "原神 (自动跟版)",
+				URL:  decodeB64("aHR0cHM6Ly95cy1hcGkubWlob3lvLmNvbS9ldmVudC9kb3dubG9hZF9wb3J0ZXIvbGluay95c19jbi9vZmZpY2lhbC9hbmRyb2lkX2JhY2t1cDMyMA=="),
 			},
 			{
 				Name: "星穹铁道 4.3.0",
-				URL:  "https://autopatchcn.bhsr.com/client/cn/20260523104353_kjwMxQcpFWHse2S2/PC/download/StarRail_4.3.0.7z.007",
+				URL:  decodeB64("aHR0cHM6Ly9hdXRvcGF0Y2hjbi5iaHNyLmNvbS9jbGllbnQvY24vMjAyNjA1MjMxMDQzNTNfa2p3TXhRY3BGV0hzZTJTMi9QQy9kb3dubG9hZC9TdGFyUmFpbF80LjMuMC43ei4wMDc="),
+			},
+			{
+				Name: "绝区零 3.0.0",
+				URL:  decodeB64("aHR0cHM6Ly9hdXRvcGF0Y2hjbi5qdWVxdWxpbmcuY29tL3BhY2thZ2VfZG93bmxvYWQvb3AvY2xpZW50X2FwcC9kb3dubG9hZC8yMDI2MDUyOTEwMTkxM19rQXJ0d0RWc3JPZXYxM0VCL1ZvbHVtZVppcC9qdWVxdWxpbmdfMy4wLjBfQVMuemlwLjAwMQ=="),
 			},
 		},
 		WebSites: []WebSite{
-			{Name: "itdog.cn 本地测速", URL: "https://www.itdog.cn/localhost/"},
-			{Name: "ip138.com", URL: "https://www.ip138.com/"},
+			{Name: "itdog.cn 本地测速", URL: decodeB64("aHR0cHM6Ly93d3cuaXRkb2cuY24vbG9jYWxob3N0Lw==")},
+			{Name: "ip138.com", URL: decodeB64("aHR0cHM6Ly93d3cuaXAxMzguY29tLw==")},
 		},
 	}
 }
@@ -70,6 +74,7 @@ const (
 	stateMultiSelect
 	statePing
 	stateSpeedSelect
+	stateSpeedMode
 	stateSpeed
 	stateInfo
 	stateWebSelect
@@ -88,6 +93,7 @@ type Model struct {
 	multiSel   multiSelectModel
 	ping       pingModel
 	speedSel   speedSelectModel
+	speedMode  speedModeModel
 	speed      speedModel
 	info       textModel
 	webSel     webSelectModel
@@ -127,6 +133,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.multiSel.width, m.multiSel.height = msg.Width, msg.Height
 		m.ping.width, m.ping.height = msg.Width, msg.Height
 		m.speedSel.width, m.speedSel.height = msg.Width, msg.Height
+		m.speedMode.width, m.speedMode.height = msg.Width, msg.Height
 		m.speed.width, m.speed.height = msg.Width, msg.Height
 		m.webSel.width, m.webSel.height = msg.Width, msg.Height
 		m.text.width, m.text.height = msg.Width, msg.Height
@@ -153,9 +160,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.speedSel = newSpeedSelectModel(m.cfg, m.width, m.height)
 		return m, nil
 
+	case openSpeedModeMsg:
+		m.state = stateSpeedMode
+		m.speedMode = newSpeedModeModel(msg.urls, msg.start, m.width, m.height)
+		return m, nil
+
 	case openSpeedMsg:
 		m.state = stateSpeed
-		m.speed = newSpeedModel(msg.name, msg.url, m.width, m.height)
+		m.speed = newSpeedModel(msg.urls, msg.start, msg.workers, m.width, m.height)
 		return m, m.speed.Init()
 
 	case openInfoMsg:
@@ -199,6 +211,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		mm, cmd := m.speedSel.Update(msg)
 		m.speedSel = mm.(speedSelectModel)
 		return m, cmd
+	case stateSpeedMode:
+		mm, cmd := m.speedMode.Update(msg)
+		m.speedMode = mm.(speedModeModel)
+		return m, cmd
 	case stateSpeed:
 		mm, cmd := m.speed.Update(msg)
 		m.speed = mm.(speedModel)
@@ -226,6 +242,8 @@ func (m Model) View() string {
 		return m.ping.View()
 	case stateSpeedSelect:
 		return m.speedSel.View()
+	case stateSpeedMode:
+		return m.speedMode.View()
 	case stateSpeed:
 		return m.speed.View()
 	case stateText:
@@ -248,9 +266,15 @@ type openMultiSelectMsg struct {
 
 type openSpeedSelectMsg struct{}
 
+type openSpeedModeMsg struct {
+	urls  []SpeedSource
+	start SpeedSource
+}
+
 type openSpeedMsg struct {
-	name string
-	url  string
+	urls    []SpeedSource
+	start   SpeedSource
+	workers int
 }
 
 type openInfoMsg struct{}

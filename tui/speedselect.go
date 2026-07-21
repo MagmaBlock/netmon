@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"math/rand"
 	"strings"
 
 	"github.com/charmbracelet/bubbletea"
@@ -22,7 +23,8 @@ func (m speedSelectModel) Init() tea.Cmd { return nil }
 func (m speedSelectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		n := len(m.cfg.SpeedItems)
+		// 第 0 项是"快捷测试"，其后是各源
+		n := 1 + len(m.cfg.SpeedItems)
 		switch msg.String() {
 		case "up", "k":
 			if n > 0 {
@@ -34,8 +36,21 @@ func (m speedSelectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			if n > 0 {
-				it := m.cfg.SpeedItems[m.sel]
-				return m, sendCmd(openSpeedMsg{name: it.Name, url: it.URL})
+				if m.sel == 0 {
+					// 快捷测试：8 线程 + 随机源
+					items := m.cfg.SpeedItems
+					if len(items) == 0 {
+						return m, nil
+					}
+					pick := items[rand.Intn(len(items))]
+					return m, sendCmd(openSpeedMsg{
+						urls:    m.cfg.SpeedItems,
+						start:   pick,
+						workers: 8,
+					})
+				}
+				it := m.cfg.SpeedItems[m.sel-1]
+				return m, sendCmd(openSpeedModeMsg{urls: m.cfg.SpeedItems, start: it})
 			}
 		case "q", "esc":
 			return m, sendCmd(returnToMenuMsg{})
@@ -46,12 +61,12 @@ func (m speedSelectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m speedSelectModel) View() string {
 	var b strings.Builder
-	b.WriteString(header("下载测速 — 选择测速源", "", m.width))
+	b.WriteString(header("下载测速", "", m.width))
 	b.WriteString("\n")
 	top := 3
 	avail := m.height - top - 1
 	items := m.cfg.SpeedItems
-	n := len(items)
+	n := 1 + len(items)
 	first := 0
 	if n > 0 {
 		first = m.sel - avail/2
@@ -65,17 +80,30 @@ func (m speedSelectModel) View() string {
 			first = 0
 		}
 	}
-	for i := first; i < n && i < first+avail; i++ {
-		label := cursorMark + " " + items[i].Name
-		if i == m.sel {
-			label = padTo(label, m.width-4)
+	renderRow := func(idx int, label string) {
+		if idx == m.sel {
+			label = padTo(cursorMark+" " + label, m.width-4)
 			b.WriteString("  ")
 			b.WriteString(selStyle.Render(label))
 		} else {
 			b.WriteString("  ")
-			b.WriteString(itemStyle.Render("  " + items[i].Name))
+			b.WriteString(itemStyle.Render(cursorBlank() + " " + label))
 		}
 		b.WriteString("\n")
+	}
+	if first == 0 {
+		renderRow(0, "⚡ 快捷测试  (8 线程 · 随机源 · 失败自动切源)")
+	}
+	for i := 1; i < n && i < first+avail; i++ {
+		if i < first {
+			continue
+		}
+		if i == 1 && first <= 1 {
+			b.WriteString("  " + dimStyle.Render(strings.Repeat("─", m.width-6)) + "\n")
+		} else if i == 1 {
+			b.WriteString("  " + dimStyle.Render("⋯") + "\n")
+		}
+		renderRow(i, items[i-1].Name)
 	}
 	for i := top + min(n, avail); i < m.height-1; i++ {
 		b.WriteString("\n")

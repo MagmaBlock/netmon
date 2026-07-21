@@ -1,9 +1,20 @@
 package tui
 
 import (
+	"encoding/base64"
+	"strings"
+
 	tea "github.com/charmbracelet/bubbletea"
 	netpkg "github.com/magma/netmon/net"
 )
+
+// decodeB64 解码 Base64 字符串，用于避免在二进制中直接暴露明文 URL。
+func decodeB64(s string) string {
+	if b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s)); err == nil {
+		return string(b)
+	}
+	return s
+}
 
 // defaultGateway 调用 net 包
 func defaultGateway() (string, string, error) {
@@ -42,12 +53,12 @@ func NewPingModel(cfg Config, targets []PingTarget) Model {
 	return m
 }
 
-// NewSpeedModel 构造独立的测速视图
-func NewSpeedModel(name, url string) Model {
+// NewSpeedModel 构造独立的测速视图：直跑 start 源，失败时自动切 urls 里的其他源
+func NewSpeedModel(urls []SpeedSource, start SpeedSource, workers int) Model {
 	cfg := DefaultConfig()
 	m := NewModel(cfg)
 	m.state = stateSpeed
-	m.speed = newSpeedModel(name, url, 80, 24)
+	m.speed = newSpeedModel(urls, start, workers, 80, 24)
 	return m
 }
 

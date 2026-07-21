@@ -10,35 +10,47 @@ import (
 )
 
 type speedModel struct {
-	name       string
-	url        string
-	width      int
-	height     int
-	ctx        context.Context
-	cancel     context.CancelFunc
-	ch         chan netpkg.Progress
+	urls    []SpeedSource // 全部候选源
+	cur     SpeedSource   // 当前正在下载的源
+	workers int
+	width   int
+	height  int
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	ch     chan netpkg.Progress
+
 	progress   netpkg.Progress
 	recentInst float64
 	recentAvg  float64
 	started    bool
 	finished   bool
+
+	tried    []string // 已尝试过的 URL
+	switched string   // 切源提示，如"原神 → 星穹铁道"
 }
 
-func newSpeedModel(name, url string, w, h int) speedModel {
-	ctx, cancel := context.WithCancel(context.Background())
-	return speedModel{
-		name:   name,
-		url:    url,
-		width:  w,
-		height: h,
-		ctx:    ctx,
-		cancel: cancel,
-		ch:     make(chan netpkg.Progress, 8),
+func newSpeedModel(urls []SpeedSource, start SpeedSource, workers int, w, h int) speedModel {
+	if workers < 1 {
+		workers = 1
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m := speedModel{
+		urls:    urls,
+		cur:     start,
+		workers: workers,
+		width:   w,
+		height:  h,
+		ctx:     ctx,
+		cancel:  cancel,
+		ch:      make(chan netpkg.Progress, 8),
+		tried:   []string{start.URL},
+	}
+	return m
 }
 
 func (m speedModel) Init() tea.Cmd {
-	go netpkg.Speedtest(m.ctx, m.url, 200, m.ch)
+	go netpkg.Speedtest(m.ctx, m.cur.URL, 200, m.workers, m.ch)
 	return waitForSpeed(m.ch)
 }
 
@@ -74,6 +86,32 @@ func (m speedModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.recentAvg = m.recentInst
 		}
 		if msg.p.Done {
+			// 用户取消：ctx.Err 非 nil 表示是我们 cancel 的
+			if m.ctx.Err() != nil {
+				m.finished = true
+				return m, nil
+			}
+			// 失败且还有未试过的源 → 自动切换
+			if msg.p.Err != nil {
+				if next, ok := m.nextUntried(); ok {
+					m.switched = fmt.Sprintf("%s 连接失败，自动切换到 %s", m.cur.Name, next.Name)
+					m.tried = append(m.tried, next.URL)
+					m.cur = next
+					// 重置进度/速度/启动新下载
+					m.progress = netpkg.Progress{}
+					m.recentInst = 0
+					m.recentAvg = 0
+					m.started = false
+					// 旧 ch 已被 Speedtest close，建新的
+					m.ch = make(chan netpkg.Progress, 8)
+					go netpkg.Speedtest(m.ctx, m.cur.URL, 200, m.workers, m.ch)
+					return m, waitForSpeed(m.ch)
+				}
+				// 所有源都失败
+				m.finished = true
+				return m, nil
+			}
+			// 成功
 			m.finished = true
 			return m, nil
 		}
@@ -98,10 +136,38 @@ func (m speedModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// nextUntried 找下一个未尝试过的源
+func (m speedModel) nextUntried() (SpeedSource, bool) {
+	for _, it := range m.urls {
+		tried := false
+		for _, t := range m.tried {
+			if t == it.URL {
+				tried = true
+				break
+			}
+		}
+		if !tried {
+			return it, true
+		}
+	}
+	return SpeedSource{}, false
+}
+
 func (m speedModel) View() string {
 	var content []string
+	content = append(content, dimStyle.Render(" 当前源 :"))
+	content = append(content, "   "+m.cur.Name)
 	content = append(content, dimStyle.Render(" URL:"))
-	content = append(content, "   "+truncateLine(m.url, m.width-4))
+	content = append(content, "   "+truncateLine(m.cur.URL, m.width-4))
+	// 模式行
+	modeStr := fmt.Sprintf(" 模式    : %d 线程", m.workers)
+	if m.progress.Workers > 0 && m.progress.Workers != m.workers {
+		modeStr = fmt.Sprintf(" 模式    : %d 线程 (已降级为 %d 线程)", m.workers, m.progress.Workers)
+	}
+	content = append(content, modeStr)
+	if m.switched != "" {
+		content = append(content, accStyle.Render(" 切源    : "+m.switched))
+	}
 	content = append(content, "")
 
 	total := m.progress.Total
@@ -155,7 +221,13 @@ func (m speedModel) View() string {
 	content = append(content, fmt.Sprintf(" 已用时间: %s", netpkg.FmtTime(m.progress.Elapsed().Seconds())))
 
 	if m.finished {
-		content = append(content, okStyle.Render(" 状态    : 下载完成 ✓"))
+		if m.progress.Err != nil && m.recentInst == 0 {
+			content = append(content, errStyle.Render(fmt.Sprintf(" 状态    : 全部源失败 — %v", m.progress.Err)))
+		} else if m.progress.Err != nil {
+			content = append(content, errStyle.Render(fmt.Sprintf(" 状态    : 失败 — %v", m.progress.Err)))
+		} else {
+			content = append(content, okStyle.Render(" 状态    : 下载完成 ✓"))
+		}
 	} else if m.recentInst > 0 && total > 0 && cur < total {
 		eta := float64(total-cur) / m.recentInst
 		content = append(content, okStyle.Render(fmt.Sprintf(" 预计剩余: %s", netpkg.FmtTime(eta))))
@@ -170,5 +242,5 @@ func (m speedModel) View() string {
 	} else {
 		footerText = " q 停止下载并返回 "
 	}
-	return renderScreen(header("下载测速 — "+m.name, "", m.width), footerText, content, m.width, m.height)
+	return renderScreen(header("下载测速 — "+m.cur.Name, "", m.width), footerText, content, m.width, m.height)
 }

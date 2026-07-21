@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/magma/netmon/tui"
@@ -42,7 +43,15 @@ func runShortcut(arg string, cfg tui.Config) error {
 		}}
 		return runPing(cfg, targets)
 	case "3":
-		return runSpeed(cfg, cfg.SpeedItems[0].Name, cfg.SpeedItems[0].URL)
+		workers := 1
+		if len(os.Args) > 2 {
+			if w, err := strconv.Atoi(os.Args[2]); err == nil && w >= 1 {
+				workers = w
+			} else {
+				return fmt.Errorf("无效的线程数: %s (应为正整数)", os.Args[2])
+			}
+		}
+		return runSpeed(cfg, cfg.SpeedItems[0], workers)
 	case "4":
 		// 网关：尝试取默认网关直接 ping
 		gwURL, iface, err := tui.DefaultGateway()
@@ -71,8 +80,8 @@ func runPing(cfg tui.Config, targets []tui.PingTarget) error {
 	return err
 }
 
-func runSpeed(cfg tui.Config, name, url string) error {
-	p := tea.NewProgram(tui.NewSpeedModel(name, url), tea.WithAltScreen())
+func runSpeed(cfg tui.Config, start tui.SpeedSource, workers int) error {
+	p := tea.NewProgram(tui.NewSpeedModel(cfg.SpeedItems, start, workers), tea.WithAltScreen())
 	_, err := p.Run()
 	return err
 }
