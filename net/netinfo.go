@@ -19,13 +19,13 @@ import (
 
 // ifaceDetail 是单块网卡的详尽信息
 type ifaceDetail struct {
-	Name   string
-	Status string // active/down/unknown
-	MAC    string
-	MTU    string
-	IPv4   string
-	Mask   string
-	IPv6   string
+	Name    string
+	Status  string // active/down/unknown
+	MAC     string
+	MTU     string
+	IPv4    string
+	Mask    string
+	IPv6    string
 	RxBytes int64
 	TxBytes int64
 	HasStat bool
@@ -45,6 +45,14 @@ type pubResult struct {
 	OK  bool
 }
 
+type ipInfoResponse struct {
+	IP      string `json:"ip"`
+	City    string `json:"city"`
+	Region  string `json:"region"`
+	Country string `json:"country"`
+	Org     string `json:"org"`
+}
+
 // CollectNetworkInfo 收集网络排障与质量相关的信息，返回每行字符串
 func CollectNetworkInfo() []string {
 	gw, iface := func() (string, string) {
@@ -54,36 +62,64 @@ func CollectNetworkInfo() []string {
 
 	// 并发收集所有耗时项
 	var (
-		detail     ifaceDetail
-		dnsServers []string
-		dnsLatMs   float64
-		dnsOK      bool
-		gwHealth   gatewayHealth
-		pubV4, pubV6, pubPref pubResult
+		detail      ifaceDetail
+		dnsServers  []string
+		dnsLatMs    float64
+		dnsOK       bool
+		gwHealth    gatewayHealth
+		pubV4       pubResult
+		pubV6       pubResult
+		pubPref     pubResult
+		proxyConfig ProxyConfig
+		proxyErr    error
+		proxyPub    pubResult
 	)
 
 	var wg sync.WaitGroup
-	wg.Add(5)
+	wg.Add(6)
 
-	go func() { defer wg.Done()
+	go func() {
+		defer wg.Done()
 		detail = collectIfaceDetail(iface)
 	}()
-	go func() { defer wg.Done()
+	go func() {
+		defer wg.Done()
 		dnsServers = collectDNSServers()
 	}()
-	go func() { defer wg.Done()
+	go func() {
+		defer wg.Done()
 		dnsLatMs, dnsOK = dnsResolveLatency("www.baidu.com", 3*time.Second)
 	}()
-	go func() { defer wg.Done()
+	go func() {
+		defer wg.Done()
 		if gw != "" {
 			gwHealth = gatewayPingHealth(gw, 4)
 		}
 	}()
-	go func() { defer wg.Done()
-		// 三个 itdog 请求串行，避免被限流
-		pubV4 = fetchPubAndGeo("https://4.itdog.cn")
-		pubV6 = fetchPubAndGeo("https://6.itdog.cn")
-		pubPref = fetchPubAndGeo("https://v.itdog.cn")
+	go func() {
+		defer wg.Done()
+		// 直连的三个 itdog 请求串行，避免被限流。
+		client, err := newInfoHTTPClient("")
+		if err != nil {
+			return
+		}
+		pubV4 = fetchPubAndGeo(client, "https://4.itdog.cn")
+		pubV6 = fetchPubAndGeo(client, "https://6.itdog.cn")
+		pubPref = fetchPubAndGeo(client, "https://v.itdog.cn")
+	}()
+	go func() {
+		defer wg.Done()
+		proxyConfig, proxyErr = DetectSystemProxy(context.Background(), "ipinfo.io", 443)
+		if proxyErr != nil || proxyConfig.URL == "" {
+			return
+		}
+		client, err := newInfoHTTPClient(proxyConfig.URL)
+		if err != nil {
+			proxyErr = err
+			return
+		}
+		// 使用境外的 ipinfo 自省接口，避免代理规则将国内 itdog 域名直连。
+		proxyPub = fetchSelfPubAndGeo(client)
 	}()
 	wg.Wait()
 
@@ -146,7 +182,7 @@ func CollectNetworkInfo() []string {
 		L = append(L, "")
 	}
 
-	L = append(L, "── 公网 IP  (via itdog.cn) ──")
+	L = append(L, "── 直连公网 IP  (via itdog.cn) ──")
 	L = append(L, fmt.Sprintf("  IPv4  :  %s", orFail(pubV4.OK, pubV4.IP)))
 	if pubV4.OK {
 		L = append(L, fmt.Sprintf("           归属地: %s", orFailGeo(pubV4.Geo)))
@@ -156,6 +192,29 @@ func CollectNetworkInfo() []string {
 		L = append(L, fmt.Sprintf("           归属地: %s", orFailGeo(pubV6.Geo)))
 	}
 	L = append(L, fmt.Sprintf("  优先版:  %s", orFail(pubPref.OK, pubPref.IP)))
+	if pubPref.OK {
+		L = append(L, fmt.Sprintf("           归属地: %s", orFailGeo(pubPref.Geo)))
+	}
+	L = append(L, "")
+
+	L = append(L, "── 代理出口 IP  (via ipinfo.io) ──")
+	switch {
+	case proxyErr != nil:
+		L = append(L, "  系统代理:  (检测失败)")
+	case proxyConfig.URL == "":
+		L = append(L, "  系统代理:  (未检测到)")
+	default:
+		L = append(L, fmt.Sprintf("  系统代理:  %s", ProxyDisplay(proxyConfig)))
+		L = append(L, fmt.Sprintf("  出口 IP :  %s", orFail(proxyPub.OK, proxyPub.IP)))
+		if proxyPub.OK {
+			family := "IPv6"
+			if ip := stdnet.ParseIP(proxyPub.IP); ip != nil && ip.To4() != nil {
+				family = "IPv4"
+			}
+			L = append(L, fmt.Sprintf("  地址族  :  %s", family))
+			L = append(L, fmt.Sprintf("  归属地  :  %s", orFailGeo(proxyPub.Geo)))
+		}
+	}
 	return L
 }
 
@@ -496,52 +555,93 @@ func pingHealthArgs(count int) []string {
 	return []string{"-c", strconv.Itoa(count), "-W", "2"}
 }
 
-// fetchPubAndGeo 从 endpoint 取一个公网 IP，并尝试用 ipinfo.io 查归属地
-func fetchPubAndGeo(endpoint string) pubResult {
-	c := stdhttp.Client{Timeout: 6 * time.Second}
-	resp, err := c.Get(endpoint)
+// fetchPubAndGeo 从 endpoint 取一个公网 IP，并用同一 HTTP 客户端查询归属地。
+func fetchPubAndGeo(client *stdhttp.Client, endpoint string) pubResult {
+	resp, err := client.Get(endpoint)
 	if err != nil {
 		return pubResult{}
 	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	defer resp.Body.Close()
+	if resp.StatusCode >= stdhttp.StatusBadRequest {
+		return pubResult{}
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024))
 	ip := strings.TrimSpace(string(body))
 	if ip == "" || !looksLikeIP(ip) {
 		return pubResult{}
 	}
-	geo := fetchGeo(ip)
+	geo := fetchGeo(client, ip)
 	return pubResult{IP: ip, Geo: geo, OK: true}
 }
 
-func fetchGeo(ip string) string {
-	c := stdhttp.Client{Timeout: 6 * time.Second}
-	resp, err := c.Get("https://ipinfo.io/" + ip + "/json")
+func fetchGeo(client *stdhttp.Client, ip string) string {
+	resp, err := client.Get("https://ipinfo.io/" + ip + "/json")
 	if err != nil {
 		return ""
 	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	var j map[string]any
-	if err := json.Unmarshal(body, &j); err != nil {
+	defer resp.Body.Close()
+	if resp.StatusCode >= stdhttp.StatusBadRequest {
 		return ""
 	}
-	get := func(k string) string {
-		if v, ok := j[k].(string); ok {
-			return v
-		}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	var info ipInfoResponse
+	if err := json.Unmarshal(body, &info); err != nil {
 		return ""
 	}
-	parts := []string{}
-	for _, k := range []string{"city", "region", "country"} {
-		if v := get(k); v != "" {
-			parts = append(parts, v)
+	return formatGeo(info)
+}
+
+func fetchSelfPubAndGeo(client *stdhttp.Client) pubResult {
+	resp, err := client.Get("https://ipinfo.io/json")
+	if err != nil {
+		return pubResult{}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= stdhttp.StatusBadRequest {
+		return pubResult{}
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	return parseSelfPubAndGeo(body)
+}
+
+func parseSelfPubAndGeo(body []byte) pubResult {
+	var info ipInfoResponse
+	if err := json.Unmarshal(body, &info); err != nil || !looksLikeIP(info.IP) {
+		return pubResult{}
+	}
+	return pubResult{IP: info.IP, Geo: formatGeo(info), OK: true}
+}
+
+func formatGeo(info ipInfoResponse) string {
+	parts := make([]string, 0, 3)
+	for _, value := range []string{info.City, info.Region, info.Country} {
+		if value != "" {
+			parts = append(parts, value)
 		}
 	}
 	out := strings.Join(parts, " / ")
-	if org := get("org"); org != "" {
-		out += "  [" + org + "]"
+	if info.Org != "" {
+		out += "  [" + info.Org + "]"
 	}
 	return out
+}
+
+func newInfoHTTPClient(proxyAddress string) (*stdhttp.Client, error) {
+	base, ok := stdhttp.DefaultTransport.(*stdhttp.Transport)
+	if !ok {
+		return nil, fmt.Errorf("默认 HTTP transport 类型不受支持")
+	}
+	transport := base.Clone()
+	// 网络信息中的“直连”和“代理出口”必须严格分离，不能继承环境代理。
+	transport.Proxy = nil
+	if proxyAddress != "" {
+		proxyURL, err := normalizeProxyURL(proxyAddress)
+		if err != nil {
+			return nil, err
+		}
+		transport.Proxy = stdhttp.ProxyURL(proxyURL)
+	}
+	return &stdhttp.Client{Transport: transport, Timeout: 6 * time.Second}, nil
 }
 
 func looksLikeIP(s string) bool {

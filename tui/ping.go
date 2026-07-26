@@ -27,14 +27,14 @@ type pingModel struct {
 
 func newPingModel(cfg Config, targets []PingTarget, w, h int) pingModel {
 	m := pingModel{
-		cfg:      cfg,
-		targets:  targets,
-		width:    w,
-		height:   h,
-		buffers:  make([][]string, len(targets)),
-		channels: make([]chan string, len(targets)),
-		cancels:  make([]context.CancelFunc, len(targets)),
-		finished: make([]bool, len(targets)),
+		cfg:       cfg,
+		targets:   targets,
+		width:     w,
+		height:    h,
+		buffers:   make([][]string, len(targets)),
+		channels:  make([]chan string, len(targets)),
+		cancels:   make([]context.CancelFunc, len(targets)),
+		finished:  make([]bool, len(targets)),
 		startedAt: time.Now(),
 	}
 	for i := range targets {
@@ -50,7 +50,7 @@ func (m pingModel) Init() tea.Cmd {
 		m.cancels[i] = cancel
 		ch := m.channels[i]
 		if t.Kind == "icmp" {
-			err := netpkg.Ping(ctx, t.Host, ch)
+			err := netpkg.Ping(ctx, t.Host, t.Family, ch)
 			if err != nil {
 				// 直接把错误塞进 buffer
 				m.buffers[i] = []string{"启动失败: " + err.Error()}
@@ -58,7 +58,7 @@ func (m pingModel) Init() tea.Cmd {
 				continue
 			}
 		} else {
-			go netpkg.TCPPing(ctx, t.Host, t.Port, ch)
+			go netpkg.TCPPing(ctx, t.Host, t.Port, t.Proxy, ch)
 		}
 		cmds = append(cmds, waitForPingLine(i, ch))
 	}
@@ -153,6 +153,12 @@ func (m pingModel) View() string {
 	for i, t := range m.targets {
 		ph := panelH + boolToInt(i < extra)
 		tag := "ICMP"
+		switch t.Family {
+		case netpkg.IPFamilyV4:
+			tag = "ICMPv4"
+		case netpkg.IPFamilyV6:
+			tag = "ICMPv6"
+		}
 		if t.Kind == "tcp" {
 			tag = fmt.Sprintf("TCP:%d", t.Port)
 		}

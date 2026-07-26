@@ -8,12 +8,35 @@
 
 | # | 功能        | 说明 |
 |---|------------|------|
-| 1 | ICMP Ping  | 调用系统 `ping`（免 root），单/多选**分屏**同时 ping 多目标，默认勾选 magma.ink / cloudflare / 网关 |
-| 2 | TCP Ping   | 纯 Go `net.DialTimeout`，**无 nc 依赖**，跨平台一致 |
-| 3 | 下载测速    | 纯 Go `net/http`，**不落盘**，实时进度条 / 速度 / ETA，`q` 中止 |
-| 4 | Ping 网关  | 自动取默认网关后走 ICMP |
-| 5 | 网络信息    | 网卡 / DNS / 网关连通性 / 公网 IP，**面向排障与质量**（详见下） |
+| 1 | ICMP Ping  | 调用系统 `ping`（免 root），支持自动 / IPv4 / IPv6，单/多选**分屏**同时 ping 多目标 |
+| 2 | TCP Ping   | 纯 Go TCP 探测，支持系统代理 / 直连、HTTP CONNECT / HTTPS CONNECT / SOCKS5 |
+| 3 | 下载测速    | 纯 Go `net/http`，**不落盘**；支持 1 / 4 / 8 / 16 线程、实时速度 / 平均速度 / 进度 / ETA |
+| 4 | Ping 网关（快捷） | 主菜单统一在 ICMP 目标列表选择网关；`./netmon 4` 仍可快捷直达 |
+| 5 | 网络信息    | 网卡 / DNS / 网关连通性 / 直连与代理出口 IP、归属地 |
 | 6 | 打开网页    | 平台默认浏览器（`open` / `xdg-open` / `start`） |
+
+### ICMP 地址族
+
+- 目标选择页使用 `← →` / `Tab` 在 **自动、IPv4、IPv6** 之间切换。
+- 默认选择**自动**，不向系统 `ping` 显式添加 `-4` / `-6`，由系统自行选择地址族。
+- 强制 IPv4 / IPv6 时，Windows 和 Linux 使用对应参数；macOS 的 IPv6 使用系统 `ping6`。
+- 强制 IPv6 时，如果检测到的默认网关明确是 IPv4 地址，仅网关回退到 IPv4；其他公网目标仍严格使用 IPv6。
+
+### TCP 系统代理
+
+- 目标选择页使用 `← →` / `Tab` 在**系统代理、直连**之间切换，默认选择系统代理。
+- 优先读取 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` / `ALL_PROXY`；Windows 继续解析当前用户的 Internet 选项（含手动代理、自动检测和 PAC），macOS 读取 `scutil --proxy`。
+- 未检测到代理或检测失败时自动直连；已检测到代理但隧道连接失败时直接报告失败，不静默绕过代理。
+- 支持 HTTP CONNECT、HTTPS CONNECT 和 SOCKS5；结果行明确标记 `[代理/TLS]` 或 `[直连]`。
+- 对默认的 443 目标，代理隧道建立后继续完成目标 TLS 握手再停止计时，避免只测到本地代理的快速应答。
+
+### 下载测速
+
+- **快捷测试**：随机选择内置测速源，以 8 线程启动；连接失败时自动切换尚未尝试的源。
+- **自定义测试**：分别选择测速源和 1 / 4 / 8 / 16 并发线程。
+- **并发方式**：使用 HTTP `Range` 分块并发读取到 `io.Discard`，不写磁盘。
+- **安全降级**：测速源未返回 `206 Partial Content` 或无法确定文件大小时，自动降级为单线程，并在模式行显示实际线程数。
+- `q` / `Esc` 可随时取消；界面实时显示进度、瞬时/平均速度、耗时和 ETA。
 
 ### 网络信息视图覆盖
 
@@ -21,29 +44,45 @@
 - **网卡**：状态（active/up/down）、MAC、MTU、IPv4、子网掩码、IPv6、RX/TX 流量统计
 - **DNS**：服务器列表 + 实测一次 `www.baidu.com` 解析延迟（毫秒）
 - **网关连通性**：4 次 ping 默认网关，提取最小延迟 + 丢包率
-- **公网 IP**：via [itdog.cn](https://itdog.cn)
+- **直连公网 IP**：via [itdog.cn](https://itdog.cn)
   - IPv4：`4.itdog.cn` / IPv6：`6.itdog.cn` / 优先版：`v.itdog.cn`
   - 归属地：再请求 `ipinfo.io`，显示 `城市 / 省 / 国家  [ASN 运营商]`
+- **代理出口 IP**：检测系统代理后请求 `ipinfo.io/json`，显示代理地址、出口 IP、地址族和 `城市 / 省 / 国家  [ASN 运营商]`
+- 直连 HTTP 客户端显式禁用代理，代理出口客户端显式绑定检测结果，避免两组数据互相污染
 
-所有耗时项（网卡 / DNS / DNS 延迟 / 网关 ping / 公网 IP）**并发收集**，三个 itdog 串行以避免被限流。
+所有耗时项（网卡 / DNS / DNS 延迟 / 网关 ping / 直连公网 IP / 代理出口 IP）**并发收集**；同一出口的请求保持串行以避免限流。
 
 ## 平台
 
 | 平台 | GOOS | GOARCH | 备注 |
 |------|------|--------|------|
-| macOS | darwin  | arm64 / amd64 | 当前开发机 |
+| macOS | darwin  | arm64 / amd64 | 桌面 / 笔记本 |
 | Linux | linux   | amd64 / arm64 | 服务器 / 桌面 / 树莓派 |
-| Windows | windows | amd64 | Win10+ 默认 PowerShell（用于取网关/网卡/DNS） |
+| Windows | windows | amd64 | Win10+；使用 PowerShell 获取网关/网卡/DNS，推荐 Windows Terminal |
 
 ICMP 走系统 `ping` 命令（无需 root）；TCP/测速/公网IP 走纯 Go，单二进制开箱即用。
 
 ## 编译
 
+要求 Go 1.26+。
+
+macOS / Linux：
+
 ```bash
-go build -o dist/netmon . && ./dist/netmon
+mkdir -p dist
+go build -o dist/netmon .
+./dist/netmon
 ```
 
-交叉编译：
+Windows PowerShell：
+
+```powershell
+New-Item -ItemType Directory -Force dist | Out-Null
+go build -o dist\netmon.exe .
+.\dist\netmon.exe
+```
+
+从 macOS / Linux 交叉编译全部目标：
 
 ```bash
 mkdir -p dist
@@ -60,16 +99,20 @@ done
 ./netmon          # 进入主菜单
 ./netmon 1        # 快捷直达 ICMP Ping（默认目标）
 ./netmon 2        #   TCP Ping
-./netmon 3        #   下载测速
+./netmon 3        #   下载测速（默认源，1 线程）
+./netmon 3 8      #   下载测速（默认源，8 线程）
 ./netmon 4        #   Ping 网关
 ./netmon 5        #   网络信息
 ./netmon 6        #   打开网页（在浏览器打开首项）
 ```
 
+测速快捷参数格式为 `./netmon 3 [线程数]`；线程数必须是正整数。Windows 下将 `./netmon` 换成 `.\netmon.exe`。
+
 ### 通用按键
 
 - `↑↓` / `j k`：上下选择
-- `Space`：多选切换（a 全选 / n 全不选）
+- `← →` / `Tab`：切换 ICMP 地址族、TCP 连接方式，或测速源和线程数
+- `Space`：多选切换（`a` 全选 / `n` 全不选）
 - `Enter`：确认
 - `q` / `Esc`：返回 / 退出
 - `Ctrl+C`：强制退出
@@ -79,28 +122,32 @@ done
 ```
 netmon/
 ├── go.mod / go.sum
-├── main.go              # 入口、主菜单编排、快捷直达参数 1-6
-├── net/                  # 网络逻辑（平台分派）
-│   ├── ping.go          # ICMP（系统 ping）+ TCP（纯 Go net.Dial）
-│   ├── gateway.go       # 取默认网关（darwin/linux/windows）
-│   ├── netinfo.go       # 网络信息收集（并发）
-│   ├── speedtest.go     # 下载测速（net/http 流式 + 实时计量）
-│   └── open.go          # 打开浏览器（平台分派）
-├── tui/                  # bubbletea 视图层
-│   ├── model.go         # 顶层 Model + 状态机路由
+├── main.go                  # 入口、主菜单编排、快捷直达参数
+├── net/                     # 网络与测速逻辑
+│   ├── ping.go              # ICMP（系统 ping）+ TCP Ping 循环
+│   ├── gateway.go           # 取默认网关（darwin/linux/windows）
+│   ├── netinfo.go           # 网络信息收集（并发）
+│   ├── netinfo_test.go      # 代理出口解析与客户端隔离测试
+│   ├── encoding.go          # Windows 本地命令输出解码
+│   ├── proxy.go             # 系统代理检测 + HTTP CONNECT / SOCKS5 隧道
+│   ├── proxy_test.go        # 直连与代理隧道回归测试
+│   ├── speedtest.go         # 单/多线程下载测速
+│   ├── speedtest_test.go    # Range 探测回归测试
+│   └── open.go              # 打开浏览器（平台分派）
+├── tui/                     # bubbletea 视图层
+│   ├── model.go             # 顶层 Model + 状态机路由
 │   ├── menu.go / multiselect.go / ping.go
-│   ├── speedselect.go / speed.go / text.go / web.go
-│   ├── style.go / layout.go / screen.go
-├── netmon.py             # 原 Python/curses 参考实现
-├── PLAN.md               # 开发计划
-└── dist/                 # 编译产物（gitignored）
+│   ├── speedsetup.go / speed.go
+│   └── style.go / layout.go / screen.go / text.go / web.go / util.go
+└── dist/                    # 编译产物（gitignored）
 ```
 
 ## 开发
 
 - Go 1.26+
+- 测试：`go test ./...`
+- 构建检查：`go build ./...`
 - 国内网络环境如拉取依赖失败：`go env -w GOPROXY=https://goproxy.cn,direct`
-- 见 [PLAN.md](PLAN.md) 了解设计取舍与开发阶段
 
 ## License
 

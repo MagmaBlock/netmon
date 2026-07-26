@@ -62,23 +62,43 @@ func gatewayLinux() (string, string, error) {
 }
 
 func gatewayWindows() (string, string, error) {
-	// 优先用 PowerShell：按 RouteMetric 升序选最低优先级网关，
-	// 这能避免被 Radmin VPN / Tailscale / Wintun 等虚拟网卡
-	// 注册的 0.0.0.0 路由"抢先匹配"（之前的 route print 解析
-	// 取了第一个匹配项，常误判为 26.0.0.1 这类 VPN 网关）。
+	// 优先询问 Windows 路由栈实际会采用的默认路径，而不是自行取
+	// 路由表的第一项；这可避免高接口 metric 的 VPN/Wintun 默认路由
+	// 抢在物理网络之前。PowerShell 不可用时再解析 route print。
 	if gw, iface, ok := gatewayWindowsPS(); ok {
 		return gw, iface, nil
 	}
 	return gatewayWindowsRoutePrint()
 }
 
-// gatewayWindowsPS 走 PowerShell Get-NetRoute / Get-NetIPInterface。
+// gatewayWindowsPS 优先用 Find-NetRoute 获取 Windows 选定的最佳默认路径。
 func gatewayWindowsPS() (gw, iface string, ok bool) {
-	const script = `$r = Get-NetRoute -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1
-if (-not $r -or -not $r.NextHop) { exit 1 }
-$alias = (Get-NetIPInterface -InterfaceIndex $r.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).InterfaceAlias
-Write-Output ('GW=' + $r.NextHop)
-if ($alias) { Write-Output ('IF=' + $alias) }`
+	const script = `$best = $null
+if (Get-Command Find-NetRoute -ErrorAction SilentlyContinue) {
+    $best = Find-NetRoute -RemoteIPAddress 0.0.0.0 -ErrorAction SilentlyContinue |
+        Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetRoute' -and $_.State -eq 'Alive' } |
+        Select-Object -First 1
+}
+if (-not $best -or -not $best.NextHop -or $best.NextHop -eq '0.0.0.0') {
+    $best = Get-NetRoute -DestinationPrefix 0.0.0.0/0 -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
+        Where-Object { $_.State -eq 'Alive' -and $_.NextHop -ne '0.0.0.0' } |
+        ForEach-Object {
+            $route = $_
+            $ipif = Get-NetIPInterface -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
+            if ($ipif -and $ipif.ConnectionState -eq 'Connected') {
+                [PSCustomObject]@{
+                    NextHop = $route.NextHop
+                    InterfaceAlias = $ipif.InterfaceAlias
+                    EffectiveMetric = ([uint64]$route.RouteMetric + [uint64]$ipif.InterfaceMetric)
+                }
+            }
+        } |
+        Sort-Object EffectiveMetric |
+        Select-Object -First 1
+}
+if (-not $best -or -not $best.NextHop) { exit 1 }
+Write-Output ('GW=' + $best.NextHop)
+if ($best.InterfaceAlias) { Write-Output ('IF=' + $best.InterfaceAlias) }`
 	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).Output()
 	if err != nil {
 		return "", "", false

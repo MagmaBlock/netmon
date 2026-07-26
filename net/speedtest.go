@@ -56,15 +56,15 @@ func Speedtest(ctx context.Context, url string, tickMs int, workers int, ch chan
 	speedtestMulti(ctx, url, tickMs, total, workers, start, ch)
 }
 
-// probe 用 GET + Range: bytes=0-0 探测总大小和是否支持分块。
-// 这样兼容 HEAD 返回 405 的接口（如 mihoyo download_porter）。
+// probe 用 GET + Range: bytes=0-1 探测总大小和是否支持分块。
+// 某些 CDN 会忽略单字节的 bytes=0-0，却能正确处理常规 Range 请求。
 func probe(url string) (total int64, rangeOK bool, err error) {
 	c := &http.Client{Timeout: 30 * time.Second}
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return 0, false, err
 	}
-	req.Header.Set("Range", "bytes=0-0")
+	req.Header.Set("Range", "bytes=0-1")
 	req.Header.Set("User-Agent", "Mozilla/5.0")
 	resp, err := c.Do(req)
 	if err != nil {

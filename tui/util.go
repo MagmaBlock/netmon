@@ -27,21 +27,6 @@ func DefaultGateway() (string, string, error) { return defaultGateway() }
 // OpenURL 公开供 main 调用
 func OpenURL(url string) error { return netpkg.OpenURL(url) }
 
-// openTextMsg 直接展示静态文本（无收集动作）
-type openTextMsg struct {
-	title string
-	lines []string
-}
-
-// handleOpenText 切到 stateText 展示静态文本
-func handleOpenText(m Model, msg openTextMsg) (Model, tea.Cmd) {
-	m.state = stateText
-	tm := newTextModel(msg.title, msg.lines, m.width, m.height)
-	tm.static = true
-	m.text = tm
-	return m, nil
-}
-
 // ===== 顶层 Model 的导出快捷构造（供 main 的快捷直达参数用） =====
 
 // NewPingModel 构造独立的 ping 视图（顶层 Model）
@@ -66,7 +51,7 @@ func NewSpeedModel(urls []SpeedSource, start SpeedSource, workers int) Model {
 func NewInfoModel(cfg Config) Model {
 	m := NewModel(cfg)
 	m.state = stateText
-	m.text = newTextModel("网络信息", nil, 80, 24)
+	m.text = newTextModel("网络信息", 80, 24)
 	return m
 }
 

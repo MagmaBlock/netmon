@@ -8,7 +8,6 @@ import (
 )
 
 type menuModel struct {
-	cfg    Config
 	items  []menuItem
 	sel    int
 	width  int
@@ -17,17 +16,15 @@ type menuModel struct {
 
 type menuItem struct {
 	label string
-	act  string // "icmp"|"tcp"|"speed"|"gw"|"info"|"web"|"quit"
+	act   string // "icmp"|"tcp"|"speed"|"info"|"web"|"quit"
 }
 
-func newMenuModel(cfg Config) menuModel {
+func newMenuModel() menuModel {
 	return menuModel{
-		cfg: cfg,
 		items: []menuItem{
 			{"ICMP Ping", "icmp"},
 			{"TCP  Ping", "tcp"},
 			{"下载测速 (实时)", "speed"},
-			{"Ping 网关", "gw"},
 			{"网络信息", "info"},
 			{"打开网页", "web"},
 			{"退出", "quit"},
@@ -52,9 +49,6 @@ func (m menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, sendCmd(openMultiSelectMsg{action: it.act})
 			case "speed":
 				return m, sendCmd(openSpeedSelectMsg{})
-			case "gw":
-				// 直接构造一个仅含网关的目标
-				return m, gatewayPingCmd(m.cfg)
 			case "info":
 				return m, sendCmd(openInfoMsg{})
 			case "web":
@@ -118,22 +112,6 @@ func cursorBlank() string {
 
 func subtitleForOS() string {
 	return "Go · bubbletea TUI"
-}
-
-// gatewayPingCmd 取默认网关并构造 ping 目标
-func gatewayPingCmd(cfg Config) tea.Cmd {
-	return func() tea.Msg {
-		gw, iface, _ := defaultGateway()
-		if gw == "" {
-			return openTextMsg{title: "Ping 网关", lines: []string{"", "  未找到默认网关", "", "  按任意键返回"}}
-		}
-		disp := "网关 " + gw
-		if iface != "" {
-			disp += "   (接口 " + iface + ")"
-		}
-		t := PingTarget{Kind: "icmp", Host: gw, Display: disp, IsGW: true, GWIface: iface}
-		return openPingMsg{targets: []PingTarget{t}}
-	}
 }
 
 func padTo(s string, width int) string {

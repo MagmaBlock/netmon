@@ -2,6 +2,7 @@ package tui
 
 import (
 	"github.com/charmbracelet/bubbletea"
+	netpkg "github.com/magma/netmon/net"
 )
 
 // PingTarget 是一个 ping 目标
@@ -12,6 +13,8 @@ type PingTarget struct {
 	Display string
 	IsGW    bool
 	GWIface string
+	Family  netpkg.IPFamily
+	Proxy   netpkg.ProxyConfig
 }
 
 // SpeedSource 测速源
@@ -83,9 +86,9 @@ const (
 
 // Model 顶层模型
 type Model struct {
-	cfg   Config
-	state state
-	width int
+	cfg    Config
+	state  state
+	width  int
 	height int
 
 	menu       menuModel
@@ -103,7 +106,7 @@ func NewModel(cfg Config) Model {
 	return Model{
 		cfg:   cfg,
 		state: stateMenu,
-		menu:  newMenuModel(cfg),
+		menu:  newMenuModel(),
 	}
 }
 
@@ -111,7 +114,7 @@ func NewModel(cfg Config) Model {
 func (m Model) Init() tea.Cmd {
 	switch m.state {
 	case stateText:
-		if !m.text.static && len(m.text.lines) == 0 {
+		if len(m.text.lines) == 0 {
 			return m.text.startCollect()
 		}
 	case statePing:
@@ -164,7 +167,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case openInfoMsg:
 		m.state = stateText
-		m.text = newTextModel("网络信息", nil, m.width, m.height)
+		m.text = newTextModel("网络信息", m.width, m.height)
 		return m, m.text.startCollect()
 
 	case openWebSelectMsg:
@@ -174,12 +177,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case returnToMenuMsg:
 		m.state = stateMenu
-		m.menu = newMenuModel(m.cfg)
+		m.menu = newMenuModel()
 		m.menu.width, m.menu.height = m.width, m.height
 		return m, nil
-
-	case openTextMsg:
-		return handleOpenText(m, msg)
 
 	case quitMsg:
 		return m, tea.Quit

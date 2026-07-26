@@ -7,19 +7,18 @@ import (
 	netpkg "github.com/magma/netmon/net"
 )
 
-// textModel 用于网络信息等纯文本滚动视图，可静态或异步收集
+// textModel 用于网络信息纯文本滚动视图。
 type textModel struct {
-	title   string
-	lines   []string
-	top     int
-	width   int
-	height  int
-	static  bool   // 静态文本（无需收集），如网关未找到的提示
+	title     string
+	lines     []string
+	top       int
+	width     int
+	height    int
 	collected bool
 }
 
-func newTextModel(title string, lines []string, w, h int) textModel {
-	return textModel{title: title, lines: lines, width: w, height: h}
+func newTextModel(title string, w, h int) textModel {
+	return textModel{title: title, width: w, height: h}
 }
 
 func (m textModel) Init() tea.Cmd { return nil }
@@ -95,14 +94,12 @@ func (m textModel) View() string {
 	for i := len(visible); i < maxl; i++ {
 		content = append(content, "")
 	}
-	if !m.collected && !m.static && len(m.lines) == 0 {
+	if !m.collected && len(m.lines) == 0 {
 		content = []string{dimStyle.Render(" 正在收集...")}
 	}
-	footerText := " q 返回 "
-	if len(m.lines) > maxl && !m.static {
+	footerText := " ↑↓/j k 滚动   q 返回 "
+	if len(m.lines) > maxl {
 		footerText = " " + infoLine(m.top, end, len(m.lines)) + "  ↑↓/j k 滚动   PgUp/PgDn   q 返回 "
-	} else if !m.static {
-		footerText = " ↑↓/j k 滚动   q 返回 "
 	}
 	return renderScreen(header(m.title, "", m.width), footerText, content, m.width, m.height)
 }
