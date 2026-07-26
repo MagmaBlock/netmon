@@ -4,6 +4,19 @@
 
 一个命令行下的网络排障与测速工具，把日常要敲的一串命令（`ping` / `nc` / `curl` / `ifconfig` / `route` / `scutil --dns` …）收进一个 TUI，方向键即可切换。
 
+## 截图
+
+主菜单 → 各功能视图，方向键切换：
+
+| | |
+|---|---|
+| <img width="320" src="docs/screenshots/01-menu.png"><br><sub>主菜单</sub> | <img width="320" src="docs/screenshots/02-multisel-icmp.png"><br><sub>ICMP 多选</sub> |
+| <img width="320" src="docs/screenshots/03-multisel-tcp.png"><br><sub>TCP 多选</sub> | <img width="320" src="docs/screenshots/04-ping-icmp.png"><br><sub>ICMP Ping</sub> |
+| <img width="320" src="docs/screenshots/05-ping-tcp.png"><br><sub>TCP Ping</sub> | <img width="320" src="docs/screenshots/06-ping-multi.png"><br><sub>多目标分屏</sub> |
+| <img width="320" src="docs/screenshots/07-speed-setup.png"><br><sub>测速配置</sub> | <img width="320" src="docs/screenshots/08-speed-running.png"><br><sub>测速运行中</sub> |
+| <img width="320" src="docs/screenshots/09-speed-done.png"><br><sub>测速完成</sub> | <img width="320" src="docs/screenshots/10-netinfo.png"><br><sub>网络信息</sub> |
+| <img width="320" src="docs/screenshots/11-web.png"><br><sub>打开网页</sub> | |
+
 ## 功能
 
 | # | 功能        | 说明 |
@@ -138,7 +151,9 @@ netmon/
 │   ├── model.go             # 顶层 Model + 状态机路由
 │   ├── menu.go / multiselect.go / ping.go
 │   ├── speedsetup.go / speed.go
-│   └── style.go / layout.go / screen.go / text.go / web.go / util.go
+│   ├── style.go / layout.go / screen.go / text.go / web.go / util.go
+│   └── shotgen_test.go      # 截图生成（build tag `shotgen`，默认不参与测试）
+├── docs/screenshots/        # README 截图（PNG）
 └── dist/                    # 编译产物（gitignored）
 ```
 
@@ -148,6 +163,7 @@ netmon/
 - 测试：`go test ./...`
 - 构建检查：`go build ./...`
 - 国内网络环境如拉取依赖失败：`go env -w GOPROXY=https://goproxy.cn,direct`
+- 重生成截图：`go test ./tui -tags=shotgen -run TestShotGen` 写出 `shots/*.ans`，再用 `node shots/ansi2html.js` 转 HTML 后截图；成品在 `docs/screenshots/`
 
 ## License
 

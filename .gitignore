@@ -9,6 +9,8 @@ netmon-*
 *.out
 vendor/
 
+# 截图中间产物（PNG 已复制到 docs/screenshots/）
+shots/
 # 系统
 .DS_Store
 Thumbs.db
