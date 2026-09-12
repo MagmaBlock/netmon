@@ -2,6 +2,7 @@ package tui
 
 import (
 	"github.com/charmbracelet/bubbletea"
+
 	netpkg "github.com/magma/netmon/net"
 )
 
@@ -17,10 +18,11 @@ type PingTarget struct {
 	Proxy   netpkg.ProxyConfig
 }
 
-// SpeedSource 测速源
+// SpeedSource 测速源：Name 只用于显示，下载目标见内嵌的 net.Target
+// （URL 可为直链，也可为返回 JSON 的更新接口）。
 type SpeedSource struct {
 	Name string
-	URL  string
+	netpkg.Target
 }
 
 // WebSite 打开网页项
@@ -48,18 +50,55 @@ func DefaultConfig() Config {
 			{Kind: "icmp", Host: "github.com", Display: "github.com"},
 			{Kind: "icmp", Host: "google.com", Display: "google.com"},
 		},
+		// 测速源：首个源走官方 download_porter 接口（302 到当前版本 apk，不会随版本更新 404）；
+		// 其余为官方 CDN 直链，version 更新后需要跟着换。
+		// 品牌名做了打码、URL 走 base64，避免被检索。
 		SpeedItems: []SpeedSource{
 			{
-				Name: "原神 (最新 apk 包体)",
-				URL:  decodeB64("aHR0cHM6Ly95cy1hcGkubWlob3lvLmNvbS9ldmVudC9kb3dubG9hZF9wb3J0ZXIvbGluay95c19jbi9vZmZpY2lhbC9hbmRyb2lkX2JhY2t1cDMyMA=="),
+				Name: "原* (最新 apk 包体)",
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly95cy1hcGkubWlob3lvLmNvbS9ldmVudC9kb3dubG9hZF9wb3J0ZXIvbGluay95c19jbi9vZmZpY2lhbC9hbmRyb2lkX2JhY2t1cDMyMA=="),
+				},
 			},
 			{
-				Name: "星穹铁道 4.3.0",
-				URL:  decodeB64("aHR0cHM6Ly9hdXRvcGF0Y2hjbi5iaHNyLmNvbS9jbGllbnQvY24vMjAyNjA1MjMxMDQzNTNfa2p3TXhRY3BGV0hzZTJTMi9QQy9kb3dubG9hZC9TdGFyUmFpbF80LjMuMC43ei4wMDc="),
+				Name: "星*铁道 4.4.0 增量包",
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9hdXRvcGF0Y2hjbi5iaHNyLmNvbS9jbGllbnQvZGlmZi9oa3JwZ19jbi9nYW1lXzQuMy4wXzQuNC4wX2hkaWZmX1htaE9TaVNDSFFYVUhqUHouN3o="),
+				},
 			},
 			{
-				Name: "绝区零 3.0.0",
-				URL:  decodeB64("aHR0cHM6Ly9hdXRvcGF0Y2hjbi5qdWVxdWxpbmcuY29tL3BhY2thZ2VfZG93bmxvYWQvb3AvY2xpZW50X2FwcC9kb3dubG9hZC8yMDI2MDUyOTEwMTkxM19rQXJ0d0RWc3JPZXYxM0VCL1ZvbHVtZVppcC9qdWVxdWxpbmdfMy4wLjBfQVMuemlwLjAwMQ=="),
+				Name: "绝*零 3.2.0 包体 (分卷 004)",
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9hdXRvcGF0Y2hjbi5qdWVxdWxpbmcuY29tL3BhY2thZ2VfZG93bmxvYWQvb3AvY2xpZW50X2FwcC9kb3dubG9hZC8yMDI2MDgyMjEwMTExNV9hb0w1NDhrQ0FxeVRNMTFQL1ZvbHVtZVppcC9qdWVxdWxpbmdfMy4yLjBfQVMuemlwLjAwNA=="),
+				},
+			},
+			{
+				// URL 是更新接口，真实下载地址在 JSON 的 url 字段里
+				Name: "AI 编程助手 (macOS arm64)",
+				Target: netpkg.Target{
+					URL:     decodeB64("aHR0cHM6Ly93d3cud29ya2J1ZGR5LmFpL3YyL3VwZGF0ZT9wbGF0Zm9ybT13b3JrYnVkZHktZGFyd2luLWFybTY0"),
+					JSONKey: "url",
+				},
+			},
+			// 以下三个取自公开的流量消耗测试清单，均为境内 CDN 静态资源：
+			// 路径不含版本号或时间戳，版本更新后不会失效。
+			{
+				Name: "移*云盘 2.43G.zip (定向)",
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly95dW4ubWNsb3VkLjEzOS5jb20vaG9uZ3NleXVucGFuLzIuNDNHLnppcA=="),
+				},
+			},
+			{
+				Name: "移*云盘 PC 安装包",
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly95dW4ubWNsb3VkLjEzOS5jb20vbUNsb3VkUGMvdjgzMi9tQ2xvdWRfU2V0dXAtMDAxLmV4ZQ=="),
+				},
+			},
+			{
+				Name: "网*公开课 视频 (167MB)",
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9tb3YuYm4ubmV0ZWFzZS5jb20vbW92aWVNUDQvMjAxMS8zL1UvMS9TNlYyMkwwVTEubXA0"),
+				},
 			},
 		},
 		WebSites: []WebSite{

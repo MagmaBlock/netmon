@@ -2,9 +2,11 @@ package net
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,12 +25,21 @@ type Progress struct {
 	Workers     int    // 实际生效线程数
 	Err         error  // 整体错误（探测失败/分块全失败时非 nil）
 	Note        string // 降级原因等说明（如"服务器不支持分块"）
+	Resolved    string // 实际下载地址（JSON 接口源解析后的地址，其余等于 URL）
 }
 
-// Speedtest 下载 url（不落盘），tickMs 周期发送 Progress 到 ch，直到完成或 ctx 取消。
+// Target 是一次测速的目标。
+// URL 通常是可直接下载的直链；当 JSONKey 非空时，URL 是返回 JSON 的更新接口，
+// JSONKey 指定 JSON 对象里承载真实下载地址的字段（如更新接口返回 {"url": "..."}）。
+type Target struct {
+	URL     string
+	JSONKey string
+}
+
+// Speedtest 下载 target（不落盘），tickMs 周期发送 Progress 到 ch，直到完成或 ctx 取消。
 // workers 指定并发线程数；当 workers<=1 或服务器不支持 Range 时降级为单线程。
 // 退出时 close(ch)。
-func Speedtest(ctx context.Context, url string, tickMs int, workers int, ch chan<- Progress) {
+func Speedtest(ctx context.Context, target Target, tickMs int, workers int, ch chan<- Progress) {
 	defer close(ch)
 	start := time.Now()
 
@@ -36,9 +47,19 @@ func Speedtest(ctx context.Context, url string, tickMs int, workers int, ch chan
 		workers = 1
 	}
 
-	total, rangeOK, err := probe(url)
+	url := target.URL
+	if target.JSONKey != "" {
+		u, err := resolveURL(ctx, target.URL, target.JSONKey)
+		if err != nil {
+			ch <- Progress{Start: start, Done: true, Err: fmt.Errorf("解析下载地址失败: %w", err)}
+			return
+		}
+		url = u
+	}
+
+	total, rangeOK, err := probe(ctx, url)
 	if err != nil {
-		ch <- Progress{Start: start, Done: true, Err: err, Workers: 0}
+		ch <- Progress{Start: start, Done: true, Err: err, Workers: 0, Resolved: url}
 		return
 	}
 	if total <= 0 {
@@ -57,10 +78,12 @@ func Speedtest(ctx context.Context, url string, tickMs int, workers int, ch chan
 }
 
 // probe 用 GET + Range: bytes=0-1 探测总大小和是否支持分块。
+// 这样兼容 HEAD 返回 405、只认 GET 的接口（如 download_porter）；
 // 某些 CDN 会忽略单字节的 bytes=0-0，却能正确处理常规 Range 请求。
-func probe(url string) (total int64, rangeOK bool, err error) {
+// client Timeout 兜底挂死的连接，ctx 用于让用户取消能立刻中断探测。
+func probe(ctx context.Context, url string) (total int64, rangeOK bool, err error) {
 	c := &http.Client{Timeout: 30 * time.Second}
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return 0, false, err
 	}
@@ -98,23 +121,59 @@ func probe(url string) (total int64, rangeOK bool, err error) {
 	return total, false, nil
 }
 
+// resolveURL 请求返回 JSON 的更新接口，取出 key 字段里的下载地址。
+func resolveURL(ctx context.Context, apiURL, key string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	c := &http.Client{Timeout: 15 * time.Second}
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	// 更新接口的响应很小，限读 1 MiB 防意外大响应
+	var body map[string]any
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
+		return "", fmt.Errorf("解析 JSON 失败: %w", err)
+	}
+	raw, ok := body[key].(string)
+	if !ok || raw == "" {
+		return "", fmt.Errorf("JSON 里 %q 字段缺失或为空", key)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("下载地址无法解析: %w", err)
+	}
+	// 相对路径交给 probe 只会在下载阶段暴露出误导性的 HTTP 状态错误，这里提前拦掉
+	if !u.IsAbs() {
+		return "", fmt.Errorf("下载地址不是绝对 URL: %q", raw)
+	}
+	return raw, nil
+}
+
 // speedtestSingle 单线程流式读
 func speedtestSingle(ctx context.Context, url string, tickMs int, total int64, start time.Time, ch chan<- Progress) {
 	client := &http.Client{}
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
-		ch <- Progress{Start: start, Done: true, Err: err, Workers: 1}
+		ch <- Progress{Start: start, Done: true, Err: err, Workers: 1, Resolved: url}
 		return
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0")
 	resp, err := client.Do(req)
 	if err != nil {
-		ch <- Progress{Start: start, Done: true, Err: err, Workers: 1}
+		ch <- Progress{Start: start, Done: true, Err: err, Workers: 1, Resolved: url}
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		ch <- Progress{Start: start, Done: true, Err: fmt.Errorf("HTTP %d", resp.StatusCode), Workers: 1}
+		ch <- Progress{Start: start, Done: true, Err: fmt.Errorf("HTTP %d", resp.StatusCode), Workers: 1, Resolved: url}
 		return
 	}
 	if total <= 0 {
@@ -145,6 +204,7 @@ func speedtestSingle(ctx context.Context, url string, tickMs int, total int64, s
 			SampleStart: sampleStart,
 			SampleBytes: delta,
 			Workers:     1,
+			Resolved:    url,
 		}
 		sampleStart = now
 		sampleBytes = cur
@@ -154,10 +214,10 @@ func speedtestSingle(ctx context.Context, url string, tickMs int, total int64, s
 	for {
 		select {
 		case <-ctx.Done():
-			ch <- Progress{Total: total, Current: reader.n, Start: start, SampleStart: sampleStart, SampleBytes: reader.n - sampleBytes, Done: true, Workers: 1}
+			ch <- Progress{Total: total, Current: reader.n, Start: start, SampleStart: sampleStart, SampleBytes: reader.n - sampleBytes, Done: true, Workers: 1, Resolved: url}
 			return
 		case <-done:
-			ch <- Progress{Total: total, Current: reader.n, Start: start, SampleStart: sampleStart, SampleBytes: reader.n - sampleBytes, Done: true, Workers: 1}
+			ch <- Progress{Total: total, Current: reader.n, Start: start, SampleStart: sampleStart, SampleBytes: reader.n - sampleBytes, Done: true, Workers: 1, Resolved: url}
 			return
 		case <-ticker.C:
 			ch <- snap()
@@ -221,6 +281,7 @@ func speedtestMulti(ctx context.Context, url string, tickMs int, total int64, wo
 			SampleStart: ss,
 			SampleBytes: delta,
 			Workers:     workers,
+			Resolved:    url,
 		}
 	}
 
@@ -238,6 +299,7 @@ func speedtestMulti(ctx context.Context, url string, tickMs int, total int64, wo
 			SampleBytes: sb,
 			Done:        true,
 			Workers:     workers,
+			Resolved:    url,
 		}
 	}
 

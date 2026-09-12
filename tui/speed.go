@@ -27,7 +27,7 @@ type speedModel struct {
 	finished   bool
 
 	tried    []string // 已尝试过的 URL
-	switched string   // 切源提示，如"原神 → 星穹铁道"
+	switched string   // 切源提示，如"原* → 星*铁道"
 }
 
 func newSpeedModel(urls []SpeedSource, start SpeedSource, workers int, w, h int) speedModel {
@@ -50,7 +50,7 @@ func newSpeedModel(urls []SpeedSource, start SpeedSource, workers int, w, h int)
 }
 
 func (m speedModel) Init() tea.Cmd {
-	go netpkg.Speedtest(m.ctx, m.cur.URL, 200, m.workers, m.ch)
+	go netpkg.Speedtest(m.ctx, m.cur.Target, 200, m.workers, m.ch)
 	return waitForSpeed(m.ch)
 }
 
@@ -104,7 +104,7 @@ func (m speedModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.started = false
 					// 旧 ch 已被 Speedtest close，建新的
 					m.ch = make(chan netpkg.Progress, 8)
-					go netpkg.Speedtest(m.ctx, m.cur.URL, 200, m.workers, m.ch)
+					go netpkg.Speedtest(m.ctx, m.cur.Target, 200, m.workers, m.ch)
 					return m, waitForSpeed(m.ch)
 				}
 				// 所有源都失败
@@ -158,7 +158,11 @@ func (m speedModel) View() string {
 	content = append(content, dimStyle.Render(" 当前源 :"))
 	content = append(content, "   "+m.cur.Name)
 	content = append(content, dimStyle.Render(" URL:"))
-	content = append(content, "   "+truncateLine(m.cur.URL, m.width-4))
+	shownURL := m.cur.URL
+	if m.progress.Resolved != "" {
+		shownURL = m.progress.Resolved
+	}
+	content = append(content, "   "+truncateLine(shownURL, m.width-4))
 	// 模式行
 	modeStr := fmt.Sprintf(" 模式    : %d 线程", m.workers)
 	if m.progress.Workers > 0 && m.progress.Workers != m.workers {
