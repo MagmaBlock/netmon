@@ -43,7 +43,7 @@ func runShortcut(arg string, cfg tui.Config) error {
 		}}
 		return runPing(cfg, targets)
 	case "3":
-		workers := 1
+		workers := 8
 		if len(os.Args) > 2 {
 			if w, err := strconv.Atoi(os.Args[2]); err == nil && w >= 1 {
 				workers = w

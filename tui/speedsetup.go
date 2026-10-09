@@ -1,7 +1,8 @@
 package tui
 
 import (
-	"math/rand"
+	"fmt"
+	"math/rand/v2"
 	"strings"
 
 	"github.com/charmbracelet/bubbletea"
@@ -29,20 +30,46 @@ type speedSetupModel struct {
 	height int
 }
 
-// workerItems 并发度档位
-var workerItems = []struct {
-	label   string
-	workers int
-}{
-	{"1 单线程 (传统测速)", 1},
-	{"4 线程并发", 4},
-	{"8 线程并发", 8},
-	{"16 线程并发", 16},
+// workerItem 是一个并发度档位。
+type workerItem struct {
+	label     string
+	workers   int
+	isDefault bool
+}
+
+// workerItems 并发度档位（顺序即显示顺序），默认档位由 isDefault 标记。
+var workerItems = []workerItem{
+	{"1 单线程 (传统测速)", 1, false},
+	{"4 线程并发", 4, false},
+	{"8 线程并发", 8, true},
+	{"16 线程并发", 16, false},
+}
+
+// defaultWorkers 是线程列的默认档位并发数。服务器普遍能跑满，8 线程是常用选择。
+// 直接由 workerItems 中标 isDefault 的档位导出，避免与档位表脱节。
+var defaultWorkers = func() int {
+	for _, w := range workerItems {
+		if w.isDefault {
+			return w.workers
+		}
+	}
+	return workerItems[0].workers
+}()
+
+// defaultWkrSel 返回默认档位在 workerItems 中的下标。
+func defaultWkrSel() int {
+	for i, w := range workerItems {
+		if w.isDefault {
+			return i
+		}
+	}
+	return 0
 }
 
 func newSpeedSetupModel(cfg Config, w, h int) speedSetupModel {
 	// 默认焦点在快捷测试条:最常用路径，伸手就是。
-	return speedSetupModel{cfg: cfg, width: w, height: h, focus: 0}
+	// 线程列预选 8 线程，而不是单线程。
+	return speedSetupModel{cfg: cfg, width: w, height: h, focus: 0, wkrSel: defaultWkrSel()}
 }
 
 func (m speedSetupModel) Init() tea.Cmd { return nil }
@@ -102,11 +129,11 @@ func (m speedSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if len(items) == 0 {
 				return m, nil
 			}
-			pick := items[rand.Intn(len(items))]
+			pick := items[rand.IntN(len(items))]
 			return m, sendCmd(openSpeedMsg{
 				urls:    m.cfg.SpeedItems,
 				start:   pick,
-				workers: 8,
+				workers: defaultWorkers,
 			})
 		case 1:
 			// 源列 Enter = 确认源、切入线程列（不启动），避免错过线程选择
@@ -166,7 +193,7 @@ func (m speedSetupModel) renderRow(idx, sel int, label string, focused bool) str
 
 // 顶部快捷测试条
 func (m speedSetupModel) renderQuickBar(focused bool) string {
-	label := "⚡ 快捷测试  (8 线程 · 随机源 · 失败自动切源)"
+	label := fmt.Sprintf("⚡ 快捷测试  (%d 线程 · 随机源 · 失败自动切源)", defaultWorkers)
 	var body string
 	if focused {
 		body = accStyle.Render("▶ ") + selStyle.Render(" " + label)

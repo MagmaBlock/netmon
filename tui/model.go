@@ -80,7 +80,7 @@ func DefaultConfig() Config {
 					JSONKey: "url",
 				},
 			},
-			// 以下三个取自公开的流量消耗测试清单，均为境内 CDN 静态资源：
+			// 以下两个取自公开的流量消耗测试清单，均为境内 CDN 静态资源：
 			// 路径不含版本号或时间戳，版本更新后不会失效。
 			{
 				Name: "移*云盘 2.43G.zip (定向)",
@@ -92,12 +92,6 @@ func DefaultConfig() Config {
 				Name: "移*云盘 PC 安装包",
 				Target: netpkg.Target{
 					URL: decodeB64("aHR0cHM6Ly95dW4ubWNsb3VkLjEzOS5jb20vbUNsb3VkUGMvdjgzMi9tQ2xvdWRfU2V0dXAtMDAxLmV4ZQ=="),
-				},
-			},
-			{
-				Name: "网*公开课 视频 (167MB)",
-				Target: netpkg.Target{
-					URL: decodeB64("aHR0cHM6Ly9tb3YuYm4ubmV0ZWFzZS5jb20vbW92aWVNUDQvMjAxMS8zL1UvMS9TNlYyMkwwVTEubXA0"),
 				},
 			},
 		},
