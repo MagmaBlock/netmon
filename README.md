@@ -175,6 +175,7 @@ netmon/
 │   ├── speedsetup.go / speed.go
 │   ├── style.go / layout.go / screen.go / text.go / web.go / util.go
 │   └── shotgen_test.go      # 截图生成（build tag `shotgen`，默认不参与测试）
+├── tools/shotrender/        # ANSI → PNG 截图渲染（开发用）
 ├── docs/screenshots/        # README 截图（PNG）
 └── dist/                    # 编译产物（gitignored）
 ```
