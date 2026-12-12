@@ -185,7 +185,7 @@ netmon/
 - 测试：`go test ./...`
 - 构建检查：`go build ./...`
 - 国内网络环境如拉取依赖失败：`go env -w GOPROXY=https://goproxy.cn,direct`
-- 重生成截图：`go test ./tui -tags=shotgen -run TestShotGen` 写出 `shots/*.ans`，再用 `node shots/ansi2html.js` 转 HTML 后截图；成品在 `docs/screenshots/`
+- 重生成截图：先 `go test ./tui -tags=shotgen -run TestShotGen` 写出 `shots/*.ans`，再 `go run ./tools/shotrender` 渲染到 `docs/screenshots/`（需要本机安装 Chrome / Chromium）
 
 ## License
 
