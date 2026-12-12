@@ -161,11 +161,13 @@ func probe(ctx context.Context, client *http.Client, url, referer string) (total
 	if err != nil {
 		return 0, false, err
 	}
-	// 少数 CDN（如 Cloudflare 的测速接口）直接拒绝带 Range 的请求。
+	// 少数 CDN（如 Cloudflare 的测速接口）直接拒绝带 Range 的请求；
+	// Vultr 的测速节点在部分网络下对 Range 请求返回 503，但普通 GET 正常。
 	// 回退到普通 GET 探测大小，后续自动降级为单线程。
 	if resp.StatusCode == http.StatusForbidden ||
 		resp.StatusCode == http.StatusMethodNotAllowed ||
-		resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		resp.StatusCode == http.StatusRequestedRangeNotSatisfiable ||
+		resp.StatusCode == http.StatusServiceUnavailable {
 		resp.Body.Close()
 		return probeWithoutRange(ctx, &c, url, referer)
 	}

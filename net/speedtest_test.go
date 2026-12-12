@@ -214,33 +214,38 @@ func serveConnectProxyConn(conn stdnet.Conn, connects chan<- string) {
 }
 
 // 部分 CDN（如 Cloudflare 测速接口）对 Range 请求返回 403，
-// 但普通 GET 正常；探测应回退并让调用方降级为单线程。
+// Vultr 的测速节点在部分网络下返回 503，但普通 GET 都正常；
+// 探测应回退并让调用方降级为单线程。
 // 同时验证 Referer 会带到回退请求上。
 func TestProbeFallsBackWhenRangeRejected(t *testing.T) {
 	const referer = "https://speed.cloudflare.com/"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Referer") != referer {
-			http.Error(w, "missing referer", http.StatusForbidden)
-			return
-		}
-		if r.Header.Get("Range") != "" {
-			http.Error(w, "range not allowed", http.StatusForbidden)
-			return
-		}
-		w.Header().Set("Content-Length", "8")
-		_, _ = w.Write([]byte("12345678"))
-	}))
-	defer server.Close()
+	for _, status := range []int{http.StatusForbidden, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Referer") != referer {
+					http.Error(w, "missing referer", http.StatusForbidden)
+					return
+				}
+				if r.Header.Get("Range") != "" {
+					http.Error(w, "range not allowed", status)
+					return
+				}
+				w.Header().Set("Content-Length", "8")
+				_, _ = w.Write([]byte("12345678"))
+			}))
+			defer server.Close()
 
-	total, rangeOK, err := probe(context.Background(), directClient(), server.URL, referer)
-	if err != nil {
-		t.Fatalf("probe fallback returned error: %v", err)
-	}
-	if rangeOK {
-		t.Fatal("probe fallback reported range support")
-	}
-	if total != 8 {
-		t.Fatalf("probe fallback total = %d, want 8", total)
+			total, rangeOK, err := probe(context.Background(), directClient(), server.URL, referer)
+			if err != nil {
+				t.Fatalf("probe fallback returned error: %v", err)
+			}
+			if rangeOK {
+				t.Fatal("probe fallback reported range support")
+			}
+			if total != 8 {
+				t.Fatalf("probe fallback total = %d, want 8", total)
+			}
+		})
 	}
 }
 
@@ -284,6 +289,41 @@ func TestSpeedtestFallbackSingleThreadWithReferer(t *testing.T) {
 	}
 	if last.Proxy != "直连" {
 		t.Fatalf("progress proxy = %q, want 直连", last.Proxy)
+	}
+}
+
+// Vultr 的测速节点在部分网络下对 Range 请求返回 503（普通 GET 正常），
+// 对应 Windows + Clash 环境。此时应回退为单线程完整下载而不是直接失败。
+func TestSpeedtestFallbackSingleThreadWhenRangeReturns503(t *testing.T) {
+	data := bytes.Repeat([]byte("v"), 32<<10)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "" {
+			http.Error(w, "range not allowed", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
+		_, _ = w.Write(data)
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ch := make(chan Progress, 64)
+	go Speedtest(ctx, Target{URL: server.URL}, 20, 4,
+		ProxyConfig{Mode: ProxyModeDirect, Resolved: true}, ch)
+
+	var last Progress
+	for p := range ch {
+		last = p
+	}
+	if last.Err != nil {
+		t.Fatalf("speedtest fallback failed: %v", last.Err)
+	}
+	if last.Workers != 1 {
+		t.Fatalf("speedtest fallback workers = %d, want 1", last.Workers)
+	}
+	if last.Current != int64(len(data)) {
+		t.Fatalf("downloaded %d bytes, want %d", last.Current, len(data))
 	}
 }
 
