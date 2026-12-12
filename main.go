@@ -81,7 +81,18 @@ func runPing(cfg tui.Config, targets []tui.PingTarget) error {
 }
 
 func runSpeed(cfg tui.Config, start tui.SpeedSource, workers int) error {
-	p := tea.NewProgram(tui.NewSpeedModel(cfg.SpeedItems, start, workers), tea.WithAltScreen())
+	// 快捷直达默认测国内：自动切源也只在国内源里进行，避免切到海外源后长时间等待。
+	// 连接方式默认系统代理，未检测到代理时由测速层自动直连。
+	urls := make([]tui.SpeedSource, 0, len(cfg.SpeedItems))
+	for _, src := range cfg.SpeedItems {
+		if !src.Overseas {
+			urls = append(urls, src)
+		}
+	}
+	if len(urls) == 0 {
+		urls = cfg.SpeedItems
+	}
+	p := tea.NewProgram(tui.NewSpeedModel(urls, start, workers), tea.WithAltScreen())
 	_, err := p.Run()
 	return err
 }

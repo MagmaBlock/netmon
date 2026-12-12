@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbletea"
 	netpkg "github.com/magma/netmon/net"
@@ -13,6 +14,7 @@ type speedModel struct {
 	urls    []SpeedSource // 全部候选源
 	cur     SpeedSource   // 当前正在下载的源
 	workers int
+	proxy   netpkg.ProxyConfig
 	width   int
 	height  int
 
@@ -21,6 +23,7 @@ type speedModel struct {
 	ch     chan netpkg.Progress
 
 	progress   netpkg.Progress
+	proxyLabel string
 	recentInst float64
 	recentAvg  float64
 	started    bool
@@ -30,32 +33,45 @@ type speedModel struct {
 	switched string   // 切源提示，如"原* → 星*铁道"
 }
 
-func newSpeedModel(urls []SpeedSource, start SpeedSource, workers int, w, h int) speedModel {
+func newSpeedModel(urls []SpeedSource, start SpeedSource, workers int, proxy netpkg.ProxyConfig, w, h int) speedModel {
 	if workers < 1 {
 		workers = 1
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	label := "直连"
+	if proxy.Mode == netpkg.ProxyModeSystem {
+		label = "系统代理 (检测中...)"
+	}
 	m := speedModel{
-		urls:    urls,
-		cur:     start,
-		workers: workers,
-		width:   w,
-		height:  h,
-		ctx:     ctx,
-		cancel:  cancel,
-		ch:      make(chan netpkg.Progress, 8),
-		tried:   []string{start.URL},
+		urls:       urls,
+		cur:        start,
+		workers:    workers,
+		proxy:      proxy,
+		width:      w,
+		height:     h,
+		ctx:        ctx,
+		cancel:     cancel,
+		ch:         make(chan netpkg.Progress, 8),
+		proxyLabel: label,
+		tried:      []string{start.URL},
 	}
 	return m
 }
 
 func (m speedModel) Init() tea.Cmd {
-	go netpkg.Speedtest(m.ctx, m.cur.Target, 200, m.workers, m.ch)
-	return waitForSpeed(m.ch)
+	go netpkg.Speedtest(m.ctx, m.cur.Target, 200, m.workers, m.proxy, m.ch)
+	return tea.Batch(waitForSpeed(m.ch), speedTickCmd())
 }
 
 type speedProgressMsg struct {
 	p netpkg.Progress
+}
+
+type speedTickMsg struct{}
+
+// speedTickCmd 在连接阶段每 200ms 刷新一次界面，让"连接耗时"持续跳动。
+func speedTickCmd() tea.Cmd {
+	return tea.Tick(200*time.Millisecond, func(time.Time) tea.Msg { return speedTickMsg{} })
 }
 
 func waitForSpeed(ch chan netpkg.Progress) tea.Cmd {
@@ -75,6 +91,9 @@ func (m speedModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case speedProgressMsg:
 		m.started = true
 		m.progress = msg.p
+		if msg.p.Proxy != "" {
+			m.proxyLabel = msg.p.Proxy
+		}
 		sampleDur := msg.p.LastSampleDur().Seconds()
 		if sampleDur > 0.05 {
 			m.recentInst = float64(msg.p.SampleBytes) / sampleDur
@@ -104,8 +123,8 @@ func (m speedModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.started = false
 					// 旧 ch 已被 Speedtest close，建新的
 					m.ch = make(chan netpkg.Progress, 8)
-					go netpkg.Speedtest(m.ctx, m.cur.Target, 200, m.workers, m.ch)
-					return m, waitForSpeed(m.ch)
+					go netpkg.Speedtest(m.ctx, m.cur.Target, 200, m.workers, m.proxy, m.ch)
+					return m, tea.Batch(waitForSpeed(m.ch), speedTickCmd())
 				}
 				// 所有源都失败
 				m.finished = true
@@ -116,6 +135,13 @@ func (m speedModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, waitForSpeed(m.ch)
+
+	case speedTickMsg:
+		// 已经开始下载或已结束就不再刷新连接耗时。
+		if m.finished || !m.progress.DownloadStart.IsZero() {
+			return m, nil
+		}
+		return m, speedTickCmd()
 
 	case speedFinishedMsg:
 		m.finished = true
@@ -169,6 +195,8 @@ func (m speedModel) View() string {
 		modeStr = fmt.Sprintf(" 模式    : %d 线程 (已降级为 %d 线程)", m.workers, m.progress.Workers)
 	}
 	content = append(content, modeStr)
+	content = append(content, " 连接    : "+m.proxyLabel)
+	content = append(content, fmt.Sprintf(" 连接耗时: %.1f s", m.progress.ConnectTime().Seconds()))
 	if m.switched != "" {
 		content = append(content, accStyle.Render(" 切源    : "+m.switched))
 	}
@@ -222,7 +250,7 @@ func (m speedModel) View() string {
 
 	content = append(content, " 实时速度: "+hlStyle.Render(fmt.Sprintf("%12s", netpkg.FmtSpeed(m.recentInst))))
 	content = append(content, fmt.Sprintf(" 平均速度: %12s", netpkg.FmtSpeed(m.recentAvg)))
-	content = append(content, fmt.Sprintf(" 已用时间: %s", netpkg.FmtTime(m.progress.Elapsed().Seconds())))
+	content = append(content, fmt.Sprintf(" 下载时间: %s", netpkg.FmtTime(m.progress.Elapsed().Seconds())))
 
 	if m.finished {
 		if m.progress.Err != nil && m.recentInst == 0 {
@@ -232,6 +260,8 @@ func (m speedModel) View() string {
 		} else {
 			content = append(content, okStyle.Render(" 状态    : 下载完成 ✓"))
 		}
+	} else if m.progress.DownloadStart.IsZero() {
+		content = append(content, dimStyle.Render(" 状态    : 正在建立连接..."))
 	} else if m.recentInst > 0 && total > 0 && cur < total {
 		eta := float64(total-cur) / m.recentInst
 		content = append(content, okStyle.Render(fmt.Sprintf(" 预计剩余: %s", netpkg.FmtTime(eta))))

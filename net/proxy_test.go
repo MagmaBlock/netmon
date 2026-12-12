@@ -7,6 +7,7 @@ import (
 	"io"
 	stdnet "net"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -177,5 +178,60 @@ func TestProxyDisplayRemovesCredentials(t *testing.T) {
 	display := ProxyDisplay(ProxyConfig{URL: "http://user:secret@127.0.0.1:7890/path"})
 	if display != "http://127.0.0.1:7890" || strings.Contains(display, "secret") {
 		t.Fatalf("proxy display leaked credentials: %q", display)
+	}
+}
+
+func TestProxyForURLDirectSkipsDetection(t *testing.T) {
+	config, err := ProxyForURL(context.Background(), "https://example.com:8443/a.zip", ProxyModeDirect)
+	if err != nil {
+		t.Fatalf("ProxyForURL direct returned error: %v", err)
+	}
+	if config.Mode != ProxyModeDirect || !config.Resolved || config.URL != "" {
+		t.Fatalf("ProxyForURL direct config = %+v", config)
+	}
+}
+
+func TestProxyForURLRejectsInvalidURL(t *testing.T) {
+	if _, err := ProxyForURL(context.Background(), "://bad", ProxyModeSystem); err == nil {
+		t.Fatal("ProxyForURL accepted an invalid URL")
+	}
+}
+
+func TestCachedOSProxyReusesResult(t *testing.T) {
+	calls := 0
+	detect := func() (*url.URL, error) {
+		calls++
+		return url.Parse("http://127.0.0.1:7890")
+	}
+	key := "test:" + t.Name()
+
+	first, err := cachedOSProxy(key, detect)
+	if err != nil || first == nil || first.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("first cachedOSProxy = %v, %v", first, err)
+	}
+	second, err := cachedOSProxy(key, detect)
+	if err != nil || second == nil || second.String() != first.String() {
+		t.Fatalf("second cachedOSProxy = %v, %v", second, err)
+	}
+	if calls != 1 {
+		t.Fatalf("detect called %d times, want 1 (cache hit expected)", calls)
+	}
+}
+
+func TestCachedOSProxyCachesFailure(t *testing.T) {
+	calls := 0
+	detect := func() (*url.URL, error) {
+		calls++
+		return nil, fmt.Errorf("detect failed")
+	}
+	key := "test:" + t.Name()
+
+	for i := 0; i < 2; i++ {
+		if _, err := cachedOSProxy(key, detect); err == nil {
+			t.Fatal("cachedOSProxy returned no error")
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("detect called %d times, want 1 (cached failure expected)", calls)
 	}
 }

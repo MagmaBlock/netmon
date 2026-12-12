@@ -30,7 +30,7 @@ func header(title, subtitle string, width int) string {
 
 // footer 渲染底部提示行
 func footer(text string, width int) string {
-	return footerStyle.Render(" " + text)
+	return footerStyle.Render(truncateLine(" "+text, width))
 }
 
 // fitScreen 把 view 输出规范化为恰好 height 行、每行至少 width 可见宽：

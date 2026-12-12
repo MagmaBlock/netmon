@@ -21,7 +21,8 @@ type PingTarget struct {
 // SpeedSource 测速源：Name 只用于显示，下载目标见内嵌的 net.Target
 // （URL 可为直链，也可为返回 JSON 的更新接口）。
 type SpeedSource struct {
-	Name string
+	Name     string
+	Overseas bool // 海外源：直连时快捷测试不会随机选中
 	netpkg.Target
 }
 
@@ -50,8 +51,8 @@ func DefaultConfig() Config {
 			{Kind: "icmp", Host: "github.com", Display: "github.com"},
 			{Kind: "icmp", Host: "google.com", Display: "google.com"},
 		},
-		// 测速源：首个源走官方 download_porter 接口（302 到当前版本 apk，不会随版本更新 404）；
-		// 其余为官方 CDN 直链，version 更新后需要跟着换。
+		// 测速源：游戏更新源走官方接口/CDN，version 更新后需要跟着换；
+		// 网盘/镜像源为大文件直链，路径稳定（Rocky 的 latest 会跟随版本更新）。
 		// 品牌名做了打码、URL 走 base64，避免被检索。
 		SpeedItems: []SpeedSource{
 			{
@@ -72,15 +73,7 @@ func DefaultConfig() Config {
 					URL: decodeB64("aHR0cHM6Ly9hdXRvcGF0Y2hjbi5qdWVxdWxpbmcuY29tL3BhY2thZ2VfZG93bmxvYWQvb3AvY2xpZW50X2FwcC9kb3dubG9hZC8yMDI2MDgyMjEwMTExNV9hb0w1NDhrQ0FxeVRNMTFQL1ZvbHVtZVppcC9qdWVxdWxpbmdfMy4yLjBfQVMuemlwLjAwNA=="),
 				},
 			},
-			{
-				// URL 是更新接口，真实下载地址在 JSON 的 url 字段里
-				Name: "AI 编程助手 (macOS arm64)",
-				Target: netpkg.Target{
-					URL:     decodeB64("aHR0cHM6Ly93d3cud29ya2J1ZGR5LmFpL3YyL3VwZGF0ZT9wbGF0Zm9ybT13b3JrYnVkZHktZGFyd2luLWFybTY0"),
-					JSONKey: "url",
-				},
-			},
-			// 以下两个取自公开的流量消耗测试清单，均为境内 CDN 静态资源：
+			// 以下取自公开的流量消耗测试清单，均为境内 CDN 静态资源：
 			// 路径不含版本号或时间戳，版本更新后不会失效。
 			{
 				Name: "移*云盘 2.43G.zip (定向)",
@@ -89,9 +82,118 @@ func DefaultConfig() Config {
 				},
 			},
 			{
-				Name: "移*云盘 PC 安装包",
+				// Ubuntu 点版本号会随更新变化，换版本时需要同步改 URL。
+				Name: "北*大 Ubuntu 24.04 服务器版 (3.8G)",
 				Target: netpkg.Target{
-					URL: decodeB64("aHR0cHM6Ly95dW4ubWNsb3VkLjEzOS5jb20vbUNsb3VkUGMvdjgzMi9tQ2xvdWRfU2V0dXAtMDAxLmV4ZQ=="),
+					URL: decodeB64("aHR0cHM6Ly9taXJyb3JzLnBrdS5lZHUuY24vdWJ1bnR1LXJlbGVhc2VzLzI0LjA0L3VidW50dS0yNC4wNC41LWxpdmUtc2VydmVyLWFtZDY0Lmlzbw=="),
+				},
+			},
+			// 教育网/高校镜像，均为稳定的大文件（Rocky 的 latest 链接会跟随版本更新）。
+			{
+				Name: "北*大 Rocky 9 最小版 (2.9G)",
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9taXJyb3JzLnBrdS5lZHUuY24vcm9ja3kvOS9pc29zL3g4Nl82NC9Sb2NreS05LWxhdGVzdC14ODZfNjQtbWluaW1hbC5pc28="),
+				},
+			},
+			{
+				Name: "华*科大 Rocky 9 最小版 (2.9G)",
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9taXJyb3JzLmh1c3QuZWR1LmNuL3JvY2t5LzkvaXNvcy94ODZfNjQvUm9ja3ktOS1sYXRlc3QteDg2XzY0LW1pbmltYWwuaXNv"),
+				},
+			},
+			{
+				Name: "北*大 CentOS 7 DVD (4.7G)",
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9taXJyb3JzLnBrdS5lZHUuY24vY2VudG9zLzcvaXNvcy94ODZfNjQvQ2VudE9TLTcteDg2XzY0LURWRC0yMjA3LTAyLmlzbw=="),
+				},
+			},
+			// 海外源：均为公开测速文件，多数为 1GB 且支持 Range。
+			// D*tapacket 是 CDN77 的测速文件，覆盖亚洲/欧洲/北美多个节点。
+			// Cloudflare 接口拒绝 Range，探测会自动回退为普通 GET 并降级单线程，
+			// 因此放在列表末尾，默认选中多线程的 CDN 源。
+			{
+				Name:     "D*tapacket 香港 1GB (CDN)",
+				Overseas: true,
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9oa2cuZG93bmxvYWQuZGF0YXBhY2tldC5jb20vMTAwMG1iLmJpbg=="),
+				},
+			},
+			{
+				Name:     "D*tapacket 新加坡 1GB (CDN)",
+				Overseas: true,
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9zZ3AuZG93bmxvYWQuZGF0YXBhY2tldC5jb20vMTAwMG1iLmJpbg=="),
+				},
+			},
+			{
+				Name:     "D*tapacket 东京 1GB (CDN)",
+				Overseas: true,
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly90eW8uZG93bmxvYWQuZGF0YXBhY2tldC5jb20vMTAwMG1iLmJpbg=="),
+				},
+			},
+			{
+				Name:     "D*tapacket 法兰克福 1GB (CDN)",
+				Overseas: true,
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9mcmEuZG93bmxvYWQuZGF0YXBhY2tldC5jb20vMTAwMG1iLmJpbg=="),
+				},
+			},
+			{
+				Name:     "D*tapacket 伦敦 1GB (CDN)",
+				Overseas: true,
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9sb24uZG93bmxvYWQuZGF0YXBhY2tldC5jb20vMTAwMG1iLmJpbg=="),
+				},
+			},
+			{
+				Name:     "D*tapacket 洛杉矶 1GB (CDN)",
+				Overseas: true,
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9sYXguZG93bmxvYWQuZGF0YXBhY2tldC5jb20vMTAwMG1iLmJpbg=="),
+				},
+			},
+			{
+				Name:     "V*ltr 日本东京 1GB",
+				Overseas: true,
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9obmQtanAtcGluZy52dWx0ci5jb20vdnVsdHIuY29tLjEwMDBNQi5iaW4="),
+				},
+			},
+			{
+				Name:     "V*ltr 新加坡 1GB",
+				Overseas: true,
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9zZ3AtcGluZy52dWx0ci5jb20vdnVsdHIuY29tLjEwMDBNQi5iaW4="),
+				},
+			},
+			{
+				Name:     "V*ltr 美国洛杉矶 1GB",
+				Overseas: true,
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9sYXgtY2EtdXMtcGluZy52dWx0ci5jb20vdnVsdHIuY29tLjEwMDBNQi5iaW4="),
+				},
+			},
+			{
+				Name:     "V*ltr 德国法兰克福 1GB",
+				Overseas: true,
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9mcmEtZGUtcGluZy52dWx0ci5jb20vdnVsdHIuY29tLjEwMDBNQi5iaW4="),
+				},
+			},
+			{
+				Name:     "O*H 法国 1GB",
+				Overseas: true,
+				Target: netpkg.Target{
+					URL: decodeB64("aHR0cHM6Ly9wcm9vZi5vdmgubmV0L2ZpbGVzLzFHYi5kYXQ="),
+				},
+			},
+			{
+				Name:     "C*oudflare 全球 CDN 1GB (单线程)",
+				Overseas: true,
+				Target: netpkg.Target{
+					URL:     decodeB64("aHR0cHM6Ly9zcGVlZC5jbG91ZGZsYXJlLmNvbS9fX2Rvd24/Ynl0ZXM9MTA3Mzc0MTgyNA=="),
+					Referer: "https://speed.cloudflare.com/",
 				},
 			},
 		},
@@ -191,11 +293,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case openSpeedSelectMsg:
 		m.state = stateSpeedSetup
 		m.speedSetup = newSpeedSetupModel(m.cfg, m.width, m.height)
-		return m, nil
+		return m, m.speedSetup.Init()
 
 	case openSpeedMsg:
 		m.state = stateSpeed
-		m.speed = newSpeedModel(msg.urls, msg.start, msg.workers, m.width, m.height)
+		m.speed = newSpeedModel(msg.urls, msg.start, msg.workers, msg.proxy, m.width, m.height)
 		return m, m.speed.Init()
 
 	case openInfoMsg:
@@ -290,6 +392,7 @@ type openSpeedMsg struct {
 	urls    []SpeedSource
 	start   SpeedSource
 	workers int
+	proxy   netpkg.ProxyConfig
 }
 
 type openInfoMsg struct{}

@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,6 +35,62 @@ type ProxyConfig struct {
 	Mode     ProxyMode
 	URL      string
 	Resolved bool
+}
+
+// 系统代理检测会调用 scutil / PowerShell，冷启动可能较慢。
+// 配置页和真正开始测速会各检测一次，缓存可以避免同样的等待叠加两次。
+const (
+	osProxyCacheTTL      = 30 * time.Second
+	osProxyCacheErrorTTL = 5 * time.Second
+)
+
+type osProxyCacheEntry struct {
+	url     *url.URL
+	err     error
+	expires time.Time
+}
+
+var osProxyCache = struct {
+	sync.Mutex
+	entries map[string]osProxyCacheEntry
+}{entries: make(map[string]osProxyCacheEntry)}
+
+// cachedOSProxy 缓存系统级代理检测结果。
+// key 在 macOS 用端口（系统代理设置与目标主机无关），Windows 用完整目标
+// （PAC / 例外列表可能随 URL 变化）。
+func cachedOSProxy(key string, detect func() (*url.URL, error)) (*url.URL, error) {
+	now := time.Now()
+	osProxyCache.Lock()
+	if entry, ok := osProxyCache.entries[key]; ok && now.Before(entry.expires) {
+		osProxyCache.Unlock()
+		return entry.url, entry.err
+	}
+	osProxyCache.Unlock()
+
+	proxyURL, err := detect()
+
+	ttl := osProxyCacheTTL
+	if err != nil {
+		// 失败可能是瞬时超时，短缓存避免用户被错误结果困太久。
+		ttl = osProxyCacheErrorTTL
+	}
+	osProxyCache.Lock()
+	osProxyCache.entries[key] = osProxyCacheEntry{
+		url:     proxyURL,
+		err:     err,
+		expires: time.Now().Add(ttl),
+	}
+	// 简单清理过期项，避免 Windows 上按目标 URL 缓存时无限增长。
+	if len(osProxyCache.entries) > 64 {
+		now = time.Now()
+		for k, entry := range osProxyCache.entries {
+			if now.After(entry.expires) {
+				delete(osProxyCache.entries, k)
+			}
+		}
+	}
+	osProxyCache.Unlock()
+	return proxyURL, err
 }
 
 // DetectSystemProxy 解析目标地址实际会使用的系统代理。
@@ -62,9 +119,13 @@ func DetectSystemProxy(ctx context.Context, host string, port int) (ProxyConfig,
 
 	switch runtime.GOOS {
 	case "windows":
-		proxyURL, err = detectWindowsSystemProxy(ctx, target)
+		proxyURL, err = cachedOSProxy("windows:"+target.String(), func() (*url.URL, error) {
+			return detectWindowsSystemProxy(ctx, target)
+		})
 	case "darwin":
-		proxyURL, err = detectDarwinSystemProxy(ctx, port)
+		proxyURL, err = cachedOSProxy("darwin:"+strconv.Itoa(port), func() (*url.URL, error) {
+			return detectDarwinSystemProxy(ctx, port)
+		})
 	default:
 		return config, nil
 	}
@@ -75,6 +136,33 @@ func DetectSystemProxy(ctx context.Context, host string, port int) (ProxyConfig,
 		config.URL = proxyURL.String()
 	}
 	return config, nil
+}
+
+// ProxyForURL 返回访问 rawURL 实际会使用的代理配置。
+// mode 为 ProxyModeDirect 时直接返回直连配置；否则按 URL 的主机和端口检测系统代理，
+// 检测失败时返回直连配置和错误（调用方通常应按直连继续）。
+func ProxyForURL(ctx context.Context, rawURL string, mode ProxyMode) (ProxyConfig, error) {
+	if mode == ProxyModeDirect {
+		return ProxyConfig{Mode: ProxyModeDirect, Resolved: true}, nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ProxyConfig{Mode: ProxyModeSystem, Resolved: true}, err
+	}
+	host := u.Hostname()
+	if host == "" {
+		return ProxyConfig{Mode: ProxyModeSystem, Resolved: true}, fmt.Errorf("URL 缺少主机名: %q", rawURL)
+	}
+	port := 443
+	if u.Scheme == "http" {
+		port = 80
+	}
+	if rawPort := u.Port(); rawPort != "" {
+		if n, err := strconv.Atoi(rawPort); err == nil {
+			port = n
+		}
+	}
+	return DetectSystemProxy(ctx, host, port)
 }
 
 // ProxyDisplay 返回适合界面显示且不包含认证信息的代理地址。
@@ -174,7 +262,7 @@ if ($resolved -and $resolved.AbsoluteUri -ne $target.AbsoluteUri) {
 }
 
 func detectDarwinSystemProxy(parent context.Context, port int) (*url.URL, error) {
-	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "scutil", "--proxy").Output()
 	if err != nil {

@@ -1,6 +1,5 @@
 //go:build shotgen
 
-
 package tui
 
 import (
@@ -11,8 +10,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
 	netpkg "github.com/magma/netmon/net"
+	"github.com/muesli/termenv"
 )
 
 // TestShotGen 渲染各视图为 ANSI 字符串并写入 shots/*.ans，供后续转 PNG。
@@ -133,7 +132,9 @@ func TestShotGen(t *testing.T) {
 	// 7. 测速配置屏
 	{
 		m := newSpeedSetupModel(cfg, w, h)
-		m.focus = 1
+		m.proxyPending = false
+		m.proxyConfig = netpkg.ProxyConfig{Mode: netpkg.ProxyModeSystem, URL: "http://127.0.0.1:7890", Resolved: true}
+		m.focus = focusSource
 		m.srcSel = 0
 		m.wkrSel = 2
 		write("07-speed-setup", m.View())
@@ -141,14 +142,18 @@ func TestShotGen(t *testing.T) {
 
 	// 8. 测速运行中（合成进度）
 	{
-		m := newSpeedModel(cfg.SpeedItems, cfg.SpeedItems[0], 8, w, h)
+		m := newSpeedModel(cfg.SpeedItems, cfg.SpeedItems[0], 8,
+			netpkg.ProxyConfig{Mode: netpkg.ProxyModeSystem, URL: "http://127.0.0.1:7890", Resolved: true}, w, h)
 		m.progress = netpkg.Progress{
-			Total:   3_221_225_472,
-			Current: 1_432_082_432,
-			Start:   time.Now().Add(-18 * time.Second),
-			Done:    false,
-			Workers: 8,
+			Total:         3_221_225_472,
+			Current:       1_432_082_432,
+			Start:         time.Now().Add(-20 * time.Second),
+			DownloadStart: time.Now().Add(-18 * time.Second),
+			Done:          false,
+			Workers:       8,
+			Proxy:         "代理 http://127.0.0.1:7890",
 		}
+		m.proxyLabel = "代理 http://127.0.0.1:7890"
 		m.recentInst = 82.4 * 1024 * 1024
 		m.recentAvg = 79.6 * 1024 * 1024
 		m.started = true
@@ -157,14 +162,18 @@ func TestShotGen(t *testing.T) {
 
 	// 9. 测速完成
 	{
-		m := newSpeedModel(cfg.SpeedItems, cfg.SpeedItems[0], 8, w, h)
+		m := newSpeedModel(cfg.SpeedItems, cfg.SpeedItems[0], 8,
+			netpkg.ProxyConfig{Mode: netpkg.ProxyModeDirect, Resolved: true}, w, h)
 		m.progress = netpkg.Progress{
-			Total:   3_221_225_472,
-			Current: 3_221_225_472,
-			Start:   time.Now().Add(-38 * time.Second),
-			Done:    true,
-			Workers: 8,
+			Total:         3_221_225_472,
+			Current:       3_221_225_472,
+			Start:         time.Now().Add(-40 * time.Second),
+			DownloadStart: time.Now().Add(-38 * time.Second),
+			Done:          true,
+			Workers:       8,
+			Proxy:         "直连",
 		}
+		m.proxyLabel = "直连"
 		m.recentInst = 84.1 * 1024 * 1024
 		m.recentAvg = 82.3 * 1024 * 1024
 		m.started = true

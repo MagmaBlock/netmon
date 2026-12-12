@@ -38,12 +38,13 @@ func NewPingModel(cfg Config, targets []PingTarget) Model {
 	return m
 }
 
-// NewSpeedModel 构造独立的测速视图：直跑 start 源，失败时自动切 urls 里的其他源
+// NewSpeedModel 构造独立的测速视图：直跑 start 源，失败时自动切 urls 里的其他源。
+// 默认走系统代理；未检测到代理时由测速层自动直连。
 func NewSpeedModel(urls []SpeedSource, start SpeedSource, workers int) Model {
 	cfg := DefaultConfig()
 	m := NewModel(cfg)
 	m.state = stateSpeed
-	m.speed = newSpeedModel(urls, start, workers, 80, 24)
+	m.speed = newSpeedModel(urls, start, workers, netpkg.ProxyConfig{Mode: netpkg.ProxyModeSystem}, 80, 24)
 	return m
 }
 
