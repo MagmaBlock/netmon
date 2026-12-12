@@ -108,7 +108,9 @@ func DefaultConfig() Config {
 				},
 			},
 			// 海外源：均为公开测速文件，多数为 1GB 且支持 Range。
-			// D*tapacket 是 CDN77 的测速文件，覆盖亚洲/欧洲/北美多个节点。
+			// D*tapacket 是 CDN77 的测速文件，覆盖亚洲/欧洲/北美/大洋洲多个节点。
+			// 早期用的 V*ltr 节点在部分网络下对 Range 请求返回 503（甚至探测成功后
+			// 分块请求全部失败），已替换为更稳定的 CDN 节点。
 			// Cloudflare 接口拒绝 Range，探测会自动回退为普通 GET 并降级单线程，
 			// 因此放在列表末尾，默认选中多线程的 CDN 源。
 			{
@@ -154,31 +156,31 @@ func DefaultConfig() Config {
 				},
 			},
 			{
-				Name:     "V*ltr 日本东京 1GB",
+				Name:     "D*tapacket 悉尼 1GB (CDN)",
 				Overseas: true,
 				Target: netpkg.Target{
-					URL: decodeB64("aHR0cHM6Ly9obmQtanAtcGluZy52dWx0ci5jb20vdnVsdHIuY29tLjEwMDBNQi5iaW4="),
+					URL: decodeB64("aHR0cHM6Ly9zeWQuZG93bmxvYWQuZGF0YXBhY2tldC5jb20vMTAwMG1iLmJpbg=="),
 				},
 			},
 			{
-				Name:     "V*ltr 新加坡 1GB",
+				Name:     "D*tapacket 纽约 1GB (CDN)",
 				Overseas: true,
 				Target: netpkg.Target{
-					URL: decodeB64("aHR0cHM6Ly9zZ3AtcGluZy52dWx0ci5jb20vdnVsdHIuY29tLjEwMDBNQi5iaW4="),
+					URL: decodeB64("aHR0cHM6Ly9ueWMuZG93bmxvYWQuZGF0YXBhY2tldC5jb20vMTAwMG1iLmJpbg=="),
 				},
 			},
 			{
-				Name:     "V*ltr 美国洛杉矶 1GB",
+				Name:     "D*tapacket 阿姆斯特丹 1GB (CDN)",
 				Overseas: true,
 				Target: netpkg.Target{
-					URL: decodeB64("aHR0cHM6Ly9sYXgtY2EtdXMtcGluZy52dWx0ci5jb20vdnVsdHIuY29tLjEwMDBNQi5iaW4="),
+					URL: decodeB64("aHR0cHM6Ly9hbXMuZG93bmxvYWQuZGF0YXBhY2tldC5jb20vMTAwMG1iLmJpbg=="),
 				},
 			},
 			{
-				Name:     "V*ltr 德国法兰克福 1GB",
+				Name:     "O*H 加拿大 1GB",
 				Overseas: true,
 				Target: netpkg.Target{
-					URL: decodeB64("aHR0cHM6Ly9mcmEtZGUtcGluZy52dWx0ci5jb20vdnVsdHIuY29tLjEwMDBNQi5iaW4="),
+					URL: decodeB64("aHR0cHM6Ly9wcm9vZi5vdmguY2EvZmlsZXMvMUdiLmRhdA=="),
 				},
 			},
 			{
