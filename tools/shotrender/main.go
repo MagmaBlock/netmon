@@ -35,6 +35,9 @@ const (
 	canvasW  = 803
 	canvasH  = 640
 	fontSize = 16.0
+	// 未指定 SGR 前景色时的终端默认前景色，与旧截图一致。
+	defaultFG = "#d3d7cf"
+	bgColor   = "#1e1e2e"
 )
 
 type style struct {
@@ -311,9 +314,9 @@ func xterm(n int) string {
 func htmlPage(grid [][]cell, font string) string {
 	var b strings.Builder
 	b.WriteString(`<!doctype html><meta charset="utf-8"><style>
-html,body{margin:0;padding:0;background:#1e1e2e}
-#term{position:relative;width:803px;height:640px;overflow:hidden;background:#1e1e2e}
-.c{position:absolute;font-family:"` + html.EscapeString(font) + `","PingFang SC","Apple Color Emoji",monospace;`)
+html,body{margin:0;padding:0;background:` + bgColor + `}
+#term{position:relative;width:803px;height:640px;overflow:hidden;background:` + bgColor + `;color:` + defaultFG + `}
+.c{position:absolute;font-family:"` + html.EscapeString(font) + `","PingFang SC","Apple Color Emoji",monospace;font-variant-emoji:text;`)
 	b.WriteString(fmt.Sprintf("font-size:%.3fpx;line-height:%.3fpx;height:%.3fpx;white-space:pre;", fontSize, lineH, lineH))
 	b.WriteString(`}
 </style><div id="term">`)
@@ -350,8 +353,11 @@ html,body{margin:0;padding:0;background:#1e1e2e}
 			}
 			css := fmt.Sprintf("left:%.3fpx;top:%.3fpx;width:%.3fpx;text-align:%s;", left, top, w, align)
 			if cl.ch == 0x26A1 || cl.ch >= 0x1F000 {
-				// 强制彩色 emoji 字体，避免主字体的单色符号覆盖
-				css += "font-family:'Apple Color Emoji',sans-serif;"
+				// ⚡ 与真 emoji 强制彩色呈现；其余符号（☑ 等）保持单色文字样式。
+				css += "font-family:'Apple Color Emoji',sans-serif;font-variant-emoji:emoji;"
+			} else if cl.ch == 0x2610 || cl.ch == 0x2611 {
+				// 复选框符号在 16px 下偏小，放大到与旧截图一致的 12px 左右。
+				css += "font-size:20px;"
 			}
 			if cl.style.fg != "" {
 				css += "color:" + cl.style.fg + ";"
