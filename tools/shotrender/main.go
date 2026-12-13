@@ -12,6 +12,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	_ "embed"
+	"encoding/base64"
 	"flag"
 	"fmt"
 	"html"
@@ -39,6 +41,13 @@ const (
 	defaultFG = "#d3d7cf"
 	bgColor   = "#1e1e2e"
 )
+
+// ⚡ 使用内嵌的 Fluent Emoji 图片，避免不同系统的 emoji 字体导致形状和大小不一致。
+//
+//go:embed assets/26a1.png
+var boltPNG []byte
+
+var boltDataURI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(boltPNG)
 
 type style struct {
 	fg, bg    string
@@ -319,6 +328,7 @@ html,body{margin:0;padding:0;background:` + bgColor + `}
 .c{position:absolute;font-family:"` + html.EscapeString(font) + `","PingFang SC","Apple Color Emoji",monospace;font-variant-emoji:text;`)
 	b.WriteString(fmt.Sprintf("font-size:%.3fpx;line-height:%.3fpx;height:%.3fpx;white-space:pre;", fontSize, lineH, lineH))
 	b.WriteString(`}
+.emoji{background-image:url("` + boltDataURI + `");background-repeat:no-repeat;background-size:9px 16px;background-position:center 4px;}
 </style><div id="term">`)
 	// 背景按连续区间绘制，避免逐字符背景之间出现 1px 接缝。
 	for r, row := range grid {
@@ -352,8 +362,13 @@ html,body{margin:0;padding:0;background:` + bgColor + `}
 				align = "center"
 			}
 			css := fmt.Sprintf("left:%.3fpx;top:%.3fpx;width:%.3fpx;text-align:%s;", left, top, w, align)
-			if cl.ch == 0x26A1 || cl.ch >= 0x1F000 {
-				// ⚡ 与真 emoji 强制彩色呈现；其余符号（☑ 等）保持单色文字样式。
+			if cl.ch == 0x26A1 {
+				// ⚡ 使用与旧截图一致的 9x16 Fluent Emoji，不依赖系统 emoji 字体。
+				b.WriteString(fmt.Sprintf(`<span class="c emoji" style="left:%.3fpx;top:%.3fpx;width:%.3fpx;"></span>`, left, top, w))
+				continue
+			}
+			if cl.ch >= 0x1F000 {
+				// 其余真 emoji 强制彩色呈现；符号（☑ 等）保持单色文字样式。
 				css += "font-family:'Apple Color Emoji',sans-serif;font-variant-emoji:emoji;"
 			} else if cl.ch == 0x2610 || cl.ch == 0x2611 {
 				// 复选框符号在 16px 下偏小，放大到与旧截图一致的 12px 左右。
