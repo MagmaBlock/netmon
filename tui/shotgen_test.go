@@ -39,7 +39,7 @@ func TestShotGen(t *testing.T) {
 
 	// 1. 主菜单
 	{
-		m := newMenuModel()
+		m := newMenuModel("")
 		m.width, m.height = w, h
 		m.sel = 0
 		write("01-menu", m.View())

@@ -45,6 +45,8 @@
 | 5 | 网络信息    | 网卡 / DNS / 网关连通性 / 直连与代理出口 IP、归属地 |
 | 6 | 打开网页    | 平台默认浏览器（`open` / `xdg-open` / `start`） |
 
+主菜单启动时还会异步检查 GitHub 最新 Release：有新版本时在菜单底部提示，按 `u` 打开下载页。该功能没有快捷参数，详见[自动更新检测](#自动更新检测)。
+
 ### ICMP 地址族
 
 - 目标选择页使用 `← →` / `Tab` 在 **自动、IPv4、IPv6** 之间切换。
@@ -86,6 +88,14 @@
 
 所有耗时项（网卡 / DNS / DNS 延迟 / 网关 ping / 直连公网 IP / 代理出口 IP）**并发收集**；同一出口的请求保持串行以避免限流。
 
+### 自动更新检测
+
+- 主菜单启动时异步请求 `https://api.github.com/repos/MagmaBlock/netmon/releases/latest`，不阻塞界面，失败静默忽略。
+- 当前版本取自构建时注入的版本号（发布构建会在主菜单副标题显示）；非发布版本（如本地构建的 `dev`）跳过检查。
+- 检测到更高的 Release 版本时，在主菜单底部显示 `发现新版本 vX.Y.Z（当前 vA.B.C），按 u 打开下载页`；终端过窄时自动换成 `↑ 新版本 vX.Y.Z  按 u 更新`。
+- 复用系统代理检测；如遇 GitHub API 匿名限流，可设置环境变量 `GITHUB_TOKEN`（建议只读细粒度 token，该请求会经系统代理发出）。
+- 只对注入了版本号的发布包生效：v0.5.0 及更早的包没有版本号，启动时按 `dev` 处理，不会收到提示。
+
 ## 平台
 
 | 平台 | GOOS | GOARCH | 备注 |
@@ -107,6 +117,14 @@ mkdir -p dist
 go build -o dist/netmon .
 ./dist/netmon
 ```
+
+本地直接构建版本为 `dev`，不触发更新检查；需要验证版本比较时可注入版本号：
+
+```bash
+go build -ldflags "-X main.version=v0.5.0" -o dist/netmon .
+```
+
+发布流程会按 Git tag 自动注入 `-X main.version=vX.Y.Z`。
 
 Windows PowerShell：
 
@@ -148,6 +166,7 @@ done
 - `← →` / `Tab`：切换 ICMP 地址族、TCP 连接方式；测速配置页用 `←→` 切换范围/连接方式或源列/线程列，`Tab` 依次切换五个焦点区
 - `s` / `p`：在测速配置页快捷切换国内 / 海外源、直连 / 系统代理
 - `Space`：多选切换（`a` 全选 / `n` 全不选）
+- `u`：主菜单发现新版本时打开 GitHub Release 下载页
 - `Enter`：确认
 - `q` / `Esc`：返回 / 退出
 - `Ctrl+C`：强制退出
@@ -168,11 +187,14 @@ netmon/
 │   ├── proxy_test.go        # 直连与代理隧道回归测试
 │   ├── speedtest.go         # 单/多线程下载测速（直连 / 系统代理）
 │   ├── speedtest_test.go    # Range 探测、代理与计时回归测试
+│   ├── update.go            # GitHub Release 自动更新检测与版本比较
+│   ├── update_test.go       # 版本比较与更新接口回归测试
 │   └── open.go              # 打开浏览器（平台分派）
 ├── tui/                     # bubbletea 视图层
 │   ├── model.go             # 顶层 Model + 状态机路由
 │   ├── menu.go / multiselect.go / ping.go
 │   ├── speedsetup.go / speed.go
+│   ├── update.go            # 启动时异步检查更新
 │   ├── style.go / layout.go / screen.go / text.go / web.go / util.go
 │   └── shotgen_test.go      # 截图生成（build tag `shotgen`，默认不参与测试）
 ├── tools/shotrender/        # ANSI → PNG 截图渲染（开发用）

@@ -39,12 +39,13 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
         run: |
           ext=""
           if [ "$GOOS" = "windows" ]; then ext=".exe"; fi
           out="dist/netmon-${GOOS}-${GOARCH}${ext}"
           mkdir -p dist
-          go build -trimpath -ldflags="-s -w" -o "$out" .
+          go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o "$out" .
           # 压缩成 tar.gz（windows 用 zip）
           if [ "$GOOS" = "windows" ]; then
             (cd dist && zip "netmon-${GOOS}-${GOARCH}.zip" "netmon-${GOOS}-${GOARCH}${ext}")

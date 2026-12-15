@@ -3,15 +3,30 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime/debug"
 	"strconv"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/magma/netmon/tui"
 )
 
+// version 由发布流程通过 -ldflags "-X main.version=vX.Y.Z" 注入。
+var version = "dev"
+
+func buildVersion() string {
+	if version != "" && version != "dev" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
+
 // 快捷直达参数：1=ICMP 2=TCP 3=测速 4=网关 5=网络信息 6=网页
 func main() {
 	cfg := tui.DefaultConfig()
+	cfg.Version = buildVersion()
 
 	// 支持快捷参数，直接跳到对应功能（仅 ICMP/TCP/测速跳到默认目标/菜单）
 	if len(os.Args) > 1 {

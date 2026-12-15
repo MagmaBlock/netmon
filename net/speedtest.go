@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	stdnet "net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -122,20 +121,7 @@ func Speedtest(ctx context.Context, target Target, tickMs int, workers int, prox
 // newSpeedClient 构造测速用 HTTP 客户端。所有连接（含 HTTPS 的 CONNECT 隧道）
 // 统一走 DialTCP，从而复用系统代理检测与 HTTP CONNECT / SOCKS5 支持。
 func newSpeedClient(proxy ProxyConfig) *http.Client {
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (stdnet.Conn, error) {
-			// 代理隧道建立可能挂住，单独限时；成功后 DialTCP 会清掉连接 deadline。
-			dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			defer cancel()
-			conn, _, err := DialTCP(dialCtx, addr, proxy)
-			return conn, err
-		},
-		TLSHandshakeTimeout: 10 * time.Second,
-		// 测速是持续的大流量顺序读，复用连接没有收益；关闭 keep-alive
-		// 也避免测速结束后残留空闲连接。
-		DisableKeepAlives: true,
-	}
-	return &http.Client{Transport: transport}
+	return newProxyHTTPClient(proxy, 15*time.Second, 10*time.Second)
 }
 
 func proxyLabel(config ProxyConfig) string {

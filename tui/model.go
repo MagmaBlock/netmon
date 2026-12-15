@@ -38,6 +38,7 @@ type Config struct {
 	SpeedItems []SpeedSource
 	WebSites   []WebSite
 	TCPPort    int
+	Version    string
 }
 
 // DefaultConfig 返回内置默认配置
@@ -236,6 +237,7 @@ type Model struct {
 	info       textModel
 	webSel     webSelectModel
 	text       textModel // generic text view (reused for info)
+	update     *netpkg.UpdateInfo
 }
 
 // NewModel 构造顶层模型
@@ -243,13 +245,17 @@ func NewModel(cfg Config) Model {
 	return Model{
 		cfg:   cfg,
 		state: stateMenu,
-		menu:  newMenuModel(),
+		menu:  newMenuModel(cfg.Version),
 	}
 }
 
 // Init 启动命令
 func (m Model) Init() tea.Cmd {
 	switch m.state {
+	case stateMenu:
+		if netpkg.IsReleaseVersion(m.cfg.Version) {
+			return checkUpdateCmd(m.cfg.Version)
+		}
 	case stateText:
 		if len(m.text.lines) == 0 {
 			return m.text.startCollect()
@@ -312,9 +318,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.webSel = newWebSelectModel(m.cfg, m.width, m.height)
 		return m, nil
 
+	case updateCheckedMsg:
+		if msg.info != nil {
+			m.update = msg.info
+			m.menu.setUpdate(msg.info)
+		}
+		return m, nil
+
 	case returnToMenuMsg:
 		m.state = stateMenu
-		m.menu = newMenuModel()
+		m.menu = newMenuModel(m.cfg.Version)
+		m.menu.setUpdate(m.update)
 		m.menu.width, m.menu.height = m.width, m.height
 		return m, nil
 
